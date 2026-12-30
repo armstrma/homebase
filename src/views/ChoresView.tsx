@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { useHomebase } from '../store/HomebaseContext';
+import { useFocusedRecord } from '../lib/navigation';
 import type { Chore, ChoreRecurrence } from '../types/models';
 import { formatRelativeDue, formatShortDate, todayIso } from '../lib/dates';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
-import { IconPlus } from '../components/Icons';
 
 export const ChoresView: React.FC = () => {
   const { chores, members, saveRecord, deleteRecord, completeChore } = useHomebase();
@@ -83,16 +83,17 @@ export const ChoresView: React.FC = () => {
     setNewMemberName('');
   };
 
+  useFocusedRecord(['chore'], chores, openEdit);
+
   return (
     <div>
       <div className="page-header">
         <div>
           <h1 className="page-title">Chores</h1>
-          <p className="page-subtitle">Assignments, recurrence, and automatic rotation across household members</p>
         </div>
         <div className="page-actions">
           <button type="button" className="btn btn-primary" onClick={openNew}>
-            <IconPlus /> Chore
+            Add chore
           </button>
         </div>
       </div>
@@ -108,11 +109,11 @@ export const ChoresView: React.FC = () => {
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                padding: '4px 10px',
+                padding: '4px 8px',
                 border: '1px solid var(--border)',
                 borderRadius: 'var(--radius)',
                 background: 'var(--surface)',
-                fontSize: 13,
+                fontSize: 14,
               }}
             >
               <span className="member-dot" style={{ background: m.color }} />
@@ -121,18 +122,18 @@ export const ChoresView: React.FC = () => {
           ))}
           <form
             onSubmit={(e) => void handleQuickAddMember(e)}
-            style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}
+            style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}
           >
             <input
               className="input"
-              style={{ width: 145, minHeight: 30, padding: '4px 8px', fontSize: 13 }}
+              style={{ width: 145, minHeight: 30, padding: '4px 8px', fontSize: 16 }}
               placeholder="Add member..."
               aria-label="New household member name"
               value={newMemberName}
               onChange={(e) => setNewMemberName(e.target.value)}
             />
             <button type="submit" className="btn btn-sm">
-              Add
+              Add member
             </button>
           </form>
         </div>
@@ -140,7 +141,7 @@ export const ChoresView: React.FC = () => {
 
       {sorted.length === 0 ? (
         <EmptyState
-          message="No chores assigned yet. Add a recurring chore and pick who rotates through it."
+          message="No chores assigned."
           actionLabel="Add chore"
           onAction={openNew}
         />
@@ -290,7 +291,7 @@ export const ChoresView: React.FC = () => {
               Cancel
             </button>
             <button type="submit" className="btn btn-primary">
-              Save
+              {editing ? 'Save changes' : 'Add chore'}
             </button>
           </div>
         </form>

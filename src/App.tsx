@@ -1,19 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useHomebase } from './store/HomebaseContext';
 import type { NavSection } from './types/models';
-import {
-  IconBox,
-  IconCalendar,
-  IconHome,
-  IconList,
-  IconMore,
-  IconReceipt,
-  IconSettings,
-  IconSunMoon,
-  IconUsers,
-  IconWrench,
-} from './components/Icons';
+import type { CalendarSource } from './lib/calendar';
 import { Modal } from './components/Modal';
+import { NavigationContext, parseRoute, routeHash, type Route } from './lib/navigation';
 import { TodayView } from './views/TodayView';
 import { CalendarView } from './views/CalendarView';
 import { ListsView } from './views/ListsView';
@@ -23,27 +13,59 @@ import { BillsView } from './views/BillsView';
 import { StuffView } from './views/StuffView';
 import { SettingsView } from './views/SettingsView';
 
-const NAV_ITEMS: { id: NavSection; label: string; icon: React.ReactNode }[] = [
-  { id: 'today', label: 'Today', icon: <IconHome /> },
-  { id: 'calendar', label: 'Calendar', icon: <IconCalendar /> },
-  { id: 'lists', label: 'Lists', icon: <IconList /> },
-  { id: 'upkeep', label: 'Upkeep', icon: <IconWrench /> },
-  { id: 'chores', label: 'Chores', icon: <IconUsers /> },
-  { id: 'bills', label: 'Bills', icon: <IconReceipt /> },
-  { id: 'stuff', label: 'Stuff', icon: <IconBox /> },
+const NAV_ITEMS: { id: NavSection; label: string }[] = [
+  { id: 'today', label: 'Today' },
+  { id: 'calendar', label: 'Calendar' },
+  { id: 'lists', label: 'Lists' },
+  { id: 'upkeep', label: 'Upkeep' },
+  { id: 'chores', label: 'Chores' },
+  { id: 'bills', label: 'Bills' },
+  { id: 'stuff', label: 'Stuff' },
 ];
 
 const MORE_SECTIONS: NavSection[] = ['chores', 'bills', 'stuff', 'settings'];
 
 export const App: React.FC = () => {
-  const { loading, household, theme, setTheme, clearAllData } = useHomebase();
-  const [section, setSection] = useState<NavSection>('today');
-  const [moreOpen, setMoreOpen] = useState(false);
+  const { loading, household, clearAllData, deletion, undoDeletion, dismissDeletion, storageError, dismissStorageError } = useHomebase();
+  const [route, setRoute] = useState<Route>(() => parseRoute(window.location.hash));
+  const section = route.section;
 
-  const cycleTheme = () => {
-    const next = theme === 'system' ? 'dark' : theme === 'dark' ? 'light' : 'system';
-    void setTheme(next);
-  };
+  useEffect(() => {
+    const onChange = () => setRoute(parseRoute(window.location.hash));
+    window.addEventListener('hashchange', onChange);
+    window.addEventListener('popstate', onChange);
+    return () => {
+      window.removeEventListener('hashchange', onChange);
+      window.removeEventListener('popstate', onChange);
+    };
+  }, []);
+
+  const navigation = useMemo(() => {
+    const go = (hash: string) => {
+      if (window.location.hash !== hash) window.history.pushState(null, '', hash);
+      setRoute(parseRoute(hash));
+      window.scrollTo(0, 0);
+    };
+    return {
+      route,
+      navigate: (next: NavSection) => {
+        if (route.section === next && !route.source) return;
+        go(routeHash(next));
+      },
+      openSource: (source: CalendarSource) => {
+        go(routeHash(source.section, source));
+      },
+      clearSource: () => {
+        const current = parseRoute(window.location.hash);
+        if (!current.source) return;
+        const hash = routeHash(current.section);
+        window.history.replaceState(null, '', hash);
+        setRoute({ section: current.section, source: null });
+      },
+    };
+  }, [route]);
+  const setSection = navigation.navigate;
+  const [moreOpen, setMoreOpen] = useState(false);
 
   const renderView = () => {
     if (loading) {
@@ -72,6 +94,7 @@ export const App: React.FC = () => {
   const isMoreActive = MORE_SECTIONS.includes(section);
 
   return (
+    <NavigationContext.Provider value={navigation}>
     <div className="app-shell">
       <aside className="desktop-sidebar" aria-label="Primary navigation">
         <div className="sidebar-brand">
@@ -86,7 +109,6 @@ export const App: React.FC = () => {
               className={`sidebar-btn ${section === item.id ? 'active' : ''}`}
               onClick={() => setSection(item.id)}
             >
-              {item.icon}
               <span>{item.label}</span>
             </button>
           ))}
@@ -97,14 +119,9 @@ export const App: React.FC = () => {
             className={`sidebar-btn ${section === 'settings' ? 'active' : ''}`}
             onClick={() => setSection('settings')}
           >
-            <IconSettings />
             <span>Settings</span>
           </button>
-          <button type="button" className="sidebar-btn" onClick={cycleTheme}>
-            <IconSunMoon />
-            <span>Theme: {theme}</span>
-          </button>
-        </div>
+</div>
       </aside>
 
       <header className="mobile-header">
@@ -115,20 +132,10 @@ export const App: React.FC = () => {
         <div className="mobile-header-actions">
           <button
             type="button"
-            className="icon-btn"
-            onClick={cycleTheme}
-            aria-label={`Switch theme (currently ${theme})`}
-            title={`Theme: ${theme}`}
-          >
-            <IconSunMoon />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
+            className="btn btn-ghost btn-sm"
             onClick={() => setSection('settings')}
-            aria-label="Settings"
           >
-            <IconSettings />
+            Settings
           </button>
         </div>
       </header>
@@ -152,6 +159,14 @@ export const App: React.FC = () => {
       )}
 
       <main className="main-content">
+        {storageError && (
+          <div className="error-banner" role="alert">
+            <span>{storageError}</span>
+            <button type="button" className="btn btn-sm" onClick={dismissStorageError}>
+              Dismiss
+            </button>
+          </div>
+        )}
         {household?.isDemo && (
           <div className="demo-banner">
             <span>Sample data. Not your household.</span>
@@ -173,7 +188,6 @@ export const App: React.FC = () => {
               className={`bottom-nav-btn ${section === id ? 'active' : ''}`}
               onClick={() => setSection(id)}
             >
-              {item.icon}
               <span>{item.label}</span>
             </button>
           );
@@ -183,7 +197,6 @@ export const App: React.FC = () => {
           className={`bottom-nav-btn ${isMoreActive ? 'active' : ''}`}
           onClick={() => setMoreOpen(true)}
         >
-          <IconMore />
           <span>More</span>
         </button>
       </nav>
@@ -195,7 +208,7 @@ export const App: React.FC = () => {
               NAV_ITEMS.find((n) => n.id === id) ?? {
                 id: 'settings' as NavSection,
                 label: 'Settings',
-                icon: <IconSettings />,
+
               };
             return (
               <button
@@ -208,13 +221,24 @@ export const App: React.FC = () => {
                   setMoreOpen(false);
                 }}
               >
-                {item.icon}
                 <span>{item.label}</span>
               </button>
             );
           })}
         </div>
       </Modal>
+      {deletion && (
+        <div className="undo-bar" role="status">
+          <span className="undo-text">Deleted “{deletion.label}”.</span>
+          <button type="button" className="btn btn-sm" onClick={() => void undoDeletion()}>
+            Undo
+          </button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={dismissDeletion}>
+            Dismiss
+          </button>
+        </div>
+      )}
     </div>
+    </NavigationContext.Provider>
   );
 };

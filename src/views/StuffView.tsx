@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useHomebase } from '../store/HomebaseContext';
+import { useFocusedRecord } from '../lib/navigation';
 import {
   ASSET_CATEGORIES,
   STORES,
@@ -19,7 +20,6 @@ import {
 import { computeDepreciation } from '../lib/depreciation';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
-import { IconPlus } from '../components/Icons';
 
 export const StuffView: React.FC = () => {
   const {
@@ -30,6 +30,7 @@ export const StuffView: React.FC = () => {
     saveRecord,
     deleteRecord,
     addInventoryToGrocery,
+    adjustInventoryQuantity,
     markInventoryRestocked,
   } = useHomebase();
 
@@ -46,6 +47,7 @@ export const StuffView: React.FC = () => {
   const [invThreshold, setInvThreshold] = useState(1);
   const [invStore, setInvStore] = useState<string>(STORES[0]);
   const [invCadence, setInvCadence] = useState('');
+  const [invReorderQty, setInvReorderQty] = useState('');
   const [invNotes, setInvNotes] = useState('');
 
   // Asset form state
@@ -99,7 +101,7 @@ export const StuffView: React.FC = () => {
 
   const isOnGroceryList = (inv: InventoryItem) =>
     groceryItems.some(
-      (g) => !g.checked && (g.inventoryItemId === inv.id || g.name.toLowerCase() === inv.name.toLowerCase())
+      (g) => !g.checked && g.inventoryItemId === inv.id
     );
 
   const openNewInv = () => {
@@ -111,6 +113,7 @@ export const StuffView: React.FC = () => {
     setInvThreshold(1);
     setInvStore(STORES[0]);
     setInvCadence('');
+    setInvReorderQty('');
     setInvNotes('');
     setInvModalOpen(true);
   };
@@ -124,6 +127,7 @@ export const StuffView: React.FC = () => {
     setInvThreshold(item.reorderThreshold);
     setInvStore(item.preferredStore);
     setInvCadence(item.cadenceDays ? String(item.cadenceDays) : '');
+    setInvReorderQty(item.reorderQuantity ? String(item.reorderQuantity) : '');
     setInvNotes(item.notes);
     setInvModalOpen(true);
   };
@@ -143,6 +147,7 @@ export const StuffView: React.FC = () => {
       reorderThreshold: Math.max(0, Number(invThreshold) || 0),
       preferredStore: invStore,
       cadenceDays: cadence,
+      reorderQuantity: Number(invReorderQty) > 0 ? Number(invReorderQty) : null,
       lastPurchasedAt: editingInv?.lastPurchasedAt ?? null,
       nextRestockAt: nextRestock,
       notes: invNotes.trim(),
@@ -151,10 +156,7 @@ export const StuffView: React.FC = () => {
   };
 
   const adjustQty = async (item: InventoryItem, delta: number) => {
-    await saveRecord('inventoryItems', {
-      ...item,
-      quantity: Math.max(0, item.quantity + delta),
-    });
+    await adjustInventoryQuantity(item, delta);
   };
 
   const openNewAsset = () => {
@@ -207,12 +209,23 @@ export const StuffView: React.FC = () => {
     setAssetModalOpen(false);
   };
 
+  useFocusedRecord(['purchase'], inventoryItems, (item) => {
+    setTab('inventory');
+    openEditInv(item);
+  });
+  useFocusedRecord(['warranty'], assets, (asset) => {
+    setTab('assets');
+    setExpandedAssetId(asset.id);
+    requestAnimationFrame(() => {
+      document.getElementById('asset-' + asset.id)?.scrollIntoView({ block: 'start' });
+    });
+  });
+
   return (
     <div>
       <div className="page-header">
         <div>
           <h1 className="page-title">Stuff</h1>
-          <p className="page-subtitle">Household inventory with restock cadence, and capitalized assets with depreciation</p>
         </div>
         <div className="page-actions">
           <div className="tabs" role="tablist" aria-label="Stuff sections">
@@ -237,11 +250,11 @@ export const StuffView: React.FC = () => {
           </div>
           {tab === 'inventory' ? (
             <button type="button" className="btn btn-primary" onClick={openNewInv}>
-              <IconPlus /> Item
+              Add inventory item
             </button>
           ) : (
             <button type="button" className="btn btn-primary" onClick={openNewAsset}>
-              <IconPlus /> Asset
+              Add asset
             </button>
           )}
         </div>
@@ -250,7 +263,7 @@ export const StuffView: React.FC = () => {
       {tab === 'inventory' ? (
         sortedInventory.length === 0 ? (
           <EmptyState
-            message="No inventory items tracked yet. Add household staples like filters, brush heads, or pantry items with reorder thresholds."
+            message="Inventory is empty."
             actionLabel="Add inventory item"
             onAction={openNewInv}
           />
@@ -339,7 +352,7 @@ export const StuffView: React.FC = () => {
 
           {assetLedger.rows.length === 0 ? (
             <EmptyState
-              message="No capitalized assets logged yet. Record major purchases (HVAC, appliances, vehicles, electronics) to track straight-line depreciation and warranties."
+              message="No assets logged."
               actionLabel="Add asset"
               onAction={openNewAsset}
             />
@@ -351,17 +364,18 @@ export const StuffView: React.FC = () => {
                 return (
                   <div
                     className="list-row"
+                    id={'asset-' + asset.id}
                     key={asset.id}
                     style={{ flexDirection: 'column', alignItems: 'stretch' }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start' }}>
                       <div className="list-row-main">
                         <div className="list-row-title">{asset.name}</div>
                         <div className="list-row-meta">
                           <span>{asset.category}</span>
                           <span className="num">Bought {formatShortDate(asset.purchaseDate)}</span>
                           <span className="num">Cost {formatCurrency(asset.costCents)}</span>
-                          <span className="num" style={{ color: 'var(--text)', fontWeight: 500 }}>
+                          <span className="num" style={{ color: 'var(--text)', fontWeight: 600 }}>
                             Book value {formatCurrency(dep.currentBookValueCents)}
                           </span>
                           <span className="num">{formatCurrency(dep.annualDepreciationCents)}/yr ({dep.percentDepreciated}% depr.)</span>
@@ -556,6 +570,23 @@ export const StuffView: React.FC = () => {
             </div>
           </div>
           <div className="field">
+            <label htmlFor="inv-reorder">Reorder quantity (optional)</label>
+            <input
+              id="inv-reorder"
+              type="number"
+              min={0}
+              step="any"
+              className="input num"
+              aria-describedby="inv-reorder-help"
+              value={invReorderQty}
+              onChange={(e) => setInvReorderQty(e.target.value)}
+              placeholder="1"
+            />
+            <span id="inv-reorder-help" className="field-help">
+              The grocery list uses this amount, or more if needed to bring stock above the reorder threshold.
+            </span>
+          </div>
+          <div className="field">
             <label htmlFor="inv-notes">Notes</label>
             <textarea
               id="inv-notes"
@@ -582,7 +613,7 @@ export const StuffView: React.FC = () => {
               Cancel
             </button>
             <button type="submit" className="btn btn-primary">
-              Save
+              {editingInv ? 'Save changes' : 'Add inventory item'}
             </button>
           </div>
         </form>
@@ -735,7 +766,7 @@ export const StuffView: React.FC = () => {
               Cancel
             </button>
             <button type="submit" className="btn btn-primary">
-              Save
+              {editingAsset ? 'Save changes' : 'Add asset'}
             </button>
           </div>
         </form>

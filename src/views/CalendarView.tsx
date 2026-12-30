@@ -3,26 +3,23 @@ import { useHomebase } from '../store/HomebaseContext';
 import type { CalendarEvent } from '../types/models';
 import {
   formatCompactDate,
-  formatCurrency,
   formatMonthYear,
   getMonthGrid,
   todayIso,
 } from '../lib/dates';
 import { buildIcsExport, triggerDownload } from '../lib/ics';
+import {
+  CALENDAR_KINDS,
+  buildCalendarEntries,
+  filterCalendarEntries,
+  sourceLabel,
+  sourceOfEntry,
+  type CalItemKind,
+  type CalendarEntry,
+} from '../lib/calendar';
+import { useFocusedRecord, useNavigation } from '../lib/navigation';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
-import { IconPlus } from '../components/Icons';
-
-type CalItemKind = 'event' | 'bill' | 'upkeep' | 'chore';
-
-interface CalendarEntry {
-  id: string;
-  kind: CalItemKind;
-  date: string;
-  title: string;
-  subtitle: string;
-  rawEvent?: CalendarEvent;
-}
 
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -34,9 +31,13 @@ export const CalendarView: React.FC = () => {
     bills,
     upkeepTasks,
     chores,
+    inventoryItems,
+    assets,
     saveRecord,
     deleteRecord,
   } = useHomebase();
+  const { openSource } = useNavigation();
+  const [memberFilter, setMemberFilter] = useState('ALL');
 
   const today = todayIso();
   const now = new Date();
@@ -49,6 +50,8 @@ export const CalendarView: React.FC = () => {
     bill: true,
     upkeep: true,
     chore: true,
+    purchase: true,
+    warranty: true,
   });
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -61,66 +64,26 @@ export const CalendarView: React.FC = () => {
   const [memberId, setMemberId] = useState('');
   const [notes, setNotes] = useState('');
 
-  const memberName = (id: string | null) =>
-    id ? members.find((m) => m.id === id)?.name ?? '' : '';
+  const activeMemberFilter =
+    memberFilter === 'ALL' || memberFilter === 'SHARED' || members.some((m) => m.id === memberFilter)
+      ? memberFilter
+      : 'ALL';
 
-  const allEntries = useMemo<CalendarEntry[]>(() => {
-    const list: CalendarEntry[] = [];
-    if (showKinds.event) {
-      for (const ev of calendarEvents) {
-        const who = memberName(ev.memberId);
-        const time = ev.allDay || !ev.startTime
-          ? 'All day'
-          : `${ev.startTime}${ev.endTime ? `–${ev.endTime}` : ''}`;
-        list.push({
-          id: `ev-${ev.id}`,
-          kind: 'event',
-          date: ev.date,
-          title: ev.title,
-          subtitle: [time, who].filter(Boolean).join(' · '),
-          rawEvent: ev,
-        });
-      }
-    }
-    if (showKinds.bill) {
-      for (const b of bills) {
-        list.push({
-          id: `bill-${b.id}`,
-          kind: 'bill',
-          date: b.nextDueAt,
-          title: `Bill: ${b.payee}`,
-          subtitle: `${formatCurrency(b.amountCents)}${b.autopay ? ' · Autopay' : ''}`,
-        });
-      }
-    }
-    if (showKinds.upkeep) {
-      for (const t of upkeepTasks) {
-        list.push({
-          id: `upkeep-${t.id}`,
-          kind: 'upkeep',
-          date: t.nextDueAt,
-          title: `Upkeep: ${t.title}`,
-          subtitle: t.category,
-        });
-      }
-    }
-    if (showKinds.chore) {
-      for (const c of chores) {
-        const who =
-          c.assigneeIds.length > 0
-            ? memberName(c.assigneeIds[c.currentAssigneeIndex % c.assigneeIds.length])
-            : '';
-        list.push({
-          id: `chore-${c.id}`,
-          kind: 'chore',
-          date: c.nextDueAt,
-          title: `Chore: ${c.title}`,
-          subtitle: who || c.recurrence,
-        });
-      }
-    }
-    return list.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
-  }, [calendarEvents, bills, upkeepTasks, chores, showKinds, members]);
+  const unfilteredEntries = useMemo(
+    () => buildCalendarEntries({ members, calendarEvents, bills, upkeepTasks, chores, inventoryItems, assets }),
+    [members, calendarEvents, bills, upkeepTasks, chores, inventoryItems, assets]
+  );
+  const allEntries = useMemo(
+    () => filterCalendarEntries(unfilteredEntries, showKinds, activeMemberFilter),
+    [unfilteredEntries, showKinds, activeMemberFilter]
+  );
+  const isFiltered =
+    activeMemberFilter !== 'ALL' || Object.values(showKinds).some((shown) => !shown);
+
+  const clearFilters = () => {
+    setMemberFilter('ALL');
+    setShowKinds({ event: true, bill: true, upkeep: true, chore: true, purchase: true, warranty: true });
+  };
 
   const byDate = useMemo(() => {
     const map = new Map<string, CalendarEntry[]>();
@@ -158,6 +121,8 @@ export const CalendarView: React.FC = () => {
     setModalOpen(true);
   };
 
+  useFocusedRecord(['event'], calendarEvents, openEditEvent);
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
@@ -175,12 +140,16 @@ export const CalendarView: React.FC = () => {
   };
 
   const handleExportIcs = () => {
+    const visibleIds = new Set(allEntries.map((e) => e.id));
+    const visible = (kind: CalItemKind, id: string) => visibleIds.has(kind + '-' + id);
     const ics = buildIcsExport({
       householdName: household?.name ?? 'Homebase',
-      events: calendarEvents,
-      bills,
-      upkeepTasks,
-      chores,
+      events: calendarEvents.filter((e) => visible('event', e.id)),
+      bills: bills.filter((b) => visible('bill', b.id)),
+      upkeepTasks: upkeepTasks.filter((t) => visible('upkeep', t.id)),
+      chores: chores.filter((c) => visible('chore', c.id)),
+      inventoryItems: inventoryItems.filter((i) => visible('purchase', i.id)),
+      assets: assets.filter((a) => visible('warranty', a.id)),
     });
     triggerDownload(`homebase-calendar-${today}.ics`, ics, 'text/calendar;charset=utf-8');
   };
@@ -205,13 +174,39 @@ export const CalendarView: React.FC = () => {
 
   const selectedEntries = byDate.get(selectedDate) ?? [];
   const upcomingEntries = allEntries.filter((e) => e.date >= today);
+  const overdueEntries = allEntries.filter((e) => e.date < today && e.kind !== 'event' && e.kind !== 'warranty');
+
+  const renderEntry = (entry: CalendarEntry, showDate = false) => (
+    <div className="list-row" key={entry.id}>
+      <div className="list-row-main">
+        <div className="list-row-title">{entry.title}</div>
+        <div className="list-row-meta">
+          {showDate && <span className="num">{formatCompactDate(entry.date)}</span>}
+          <span>{entry.subtitle}</span>
+          {entry.rawEvent?.notes && <span>{entry.rawEvent.notes}</span>}
+        </div>
+      </div>
+      <div className="list-row-actions">
+        <button
+          type="button"
+          className="btn btn-sm"
+          aria-label={sourceLabel(entry.kind) + ': ' + entry.title}
+          onClick={() => {
+            if (entry.rawEvent) openEditEvent(entry.rawEvent);
+            else openSource(sourceOfEntry(entry));
+          }}
+        >
+          {sourceLabel(entry.kind)}
+        </button>
+      </div>
+    </div>
+  );
 
   return (
     <div>
       <div className="page-header">
         <div>
           <h1 className="page-title">Calendar</h1>
-          <p className="page-subtitle">Family events combined with bills, upkeep, and chores</p>
         </div>
         <div className="page-actions">
           <div className="tabs" role="tablist" aria-label="Calendar view">
@@ -234,23 +229,42 @@ export const CalendarView: React.FC = () => {
             Export .ics
           </button>
           <button type="button" className="btn btn-primary" onClick={() => openNewEvent()}>
-            <IconPlus /> Event
+            Add event
           </button>
         </div>
       </div>
 
-      <div className="page-actions" style={{ marginBottom: 14 }}>
-        {(['event', 'bill', 'upkeep', 'chore'] as CalItemKind[]).map((k) => (
-          <label key={k} className="checkbox-row text-sm" style={{ marginRight: 8 }}>
-            <input
-              type="checkbox"
-              className="checkbox-input"
-              checked={showKinds[k]}
-              onChange={(e) => setShowKinds((prev) => ({ ...prev, [k]: e.target.checked }))}
-            />
-            <span>{k === 'event' ? 'Events' : k === 'bill' ? 'Bills' : k === 'upkeep' ? 'Upkeep' : 'Chores'}</span>
-          </label>
-        ))}
+      <div className="calendar-filters">
+        <div className="page-actions" role="group" aria-label="Filter by type">
+          {CALENDAR_KINDS.map((k) => (
+            <label key={k.id} className="checkbox-row">
+              <input
+                type="checkbox"
+                className="checkbox-input"
+                checked={showKinds[k.id]}
+                onChange={(e) => setShowKinds((prev) => ({ ...prev, [k.id]: e.target.checked }))}
+              />
+              <span>{k.label}</span>
+            </label>
+          ))}
+        </div>
+        <div className="calendar-member-filter">
+          <select
+            className="select"
+            aria-label="Filter by household member"
+            value={activeMemberFilter}
+            onChange={(e) => setMemberFilter(e.target.value)}
+          >
+            <option value="ALL">Everyone</option>
+            <option value="SHARED">Shared household only</option>
+            {members.map((m) => (
+              <option key={m.id} value={m.id}>{m.name}</option>
+            ))}
+          </select>
+          {activeMemberFilter !== 'ALL' && activeMemberFilter !== 'SHARED' && (
+            <span className="muted">Includes shared household items</span>
+          )}
+        </div>
       </div>
 
       {mode === 'month' ? (
@@ -324,66 +338,50 @@ export const CalendarView: React.FC = () => {
               </button>
             </div>
             {selectedEntries.length === 0 ? (
-              <p className="muted">Nothing scheduled on {formatCompactDate(selectedDate)}.</p>
+              <p className="muted">
+                {isFiltered ? 'No matches for these filters on ' : 'Nothing scheduled on '}
+                {formatCompactDate(selectedDate)}.
+              </p>
             ) : (
-              <div className="list">
-                {selectedEntries.map((entry) => (
-                  <div className="list-row" key={entry.id}>
-                    <div className="list-row-main">
-                      <div className="list-row-title">{entry.title}</div>
-                      <div className="list-row-meta">
-                        <span>{entry.subtitle}</span>
-                        {entry.rawEvent?.notes && <span>{entry.rawEvent.notes}</span>}
-                      </div>
-                    </div>
-                    {entry.rawEvent && (
-                      <div className="list-row-actions">
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => openEditEvent(entry.rawEvent!)}
-                        >
-                          Edit
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
+              <div className="list">{selectedEntries.map((entry) => renderEntry(entry))}</div>
             )}
           </section>
         </>
-      ) : upcomingEntries.length === 0 ? (
-        <EmptyState
-          message="No upcoming calendar items. Add a family event or schedule bills and upkeep tasks."
-          actionLabel="Add event"
-          onAction={() => openNewEvent(today)}
-        />
+      ) : upcomingEntries.length === 0 && overdueEntries.length === 0 ? (
+        isFiltered ? (
+          <EmptyState
+            message="No matches for these filters."
+            actionLabel="Clear filters"
+            onAction={clearFilters}
+          />
+        ) : (
+          <EmptyState
+            message="No upcoming calendar items."
+            actionLabel="Add event"
+            onAction={() => openNewEvent(today)}
+          />
+        )
       ) : (
-        <div className="list">
-          {upcomingEntries.map((entry) => (
-            <div className="list-row" key={entry.id}>
-              <div className="list-row-main">
-                <div className="list-row-title">{entry.title}</div>
-                <div className="list-row-meta">
-                  <span className="num">{formatCompactDate(entry.date)}</span>
-                  <span>{entry.subtitle}</span>
-                </div>
+        <>
+          {overdueEntries.length > 0 && (
+            <section className="section">
+              <div className="section-head">
+                <h2 className="section-title">Overdue</h2>
               </div>
-              {entry.rawEvent && (
-                <div className="list-row-actions">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => openEditEvent(entry.rawEvent!)}
-                  >
-                    Edit
-                  </button>
-                </div>
-              )}
+              <div className="list">{overdueEntries.map((entry) => renderEntry(entry, true))}</div>
+            </section>
+          )}
+          <section className="section">
+            <div className="section-head">
+              <h2 className="section-title">Upcoming</h2>
             </div>
-          ))}
-        </div>
+            {upcomingEntries.length > 0 ? (
+              <div className="list">{upcomingEntries.map((entry) => renderEntry(entry, true))}</div>
+            ) : (
+              <p className="muted">No upcoming calendar items.</p>
+            )}
+          </section>
+        </>
       )}
 
       <Modal
@@ -492,7 +490,7 @@ export const CalendarView: React.FC = () => {
               Cancel
             </button>
             <button type="submit" className="btn btn-primary">
-              Save
+              {editing ? 'Save changes' : 'Add event'}
             </button>
           </div>
         </form>

@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { useHomebase } from '../store/HomebaseContext';
+import { useFocusedRecord } from '../lib/navigation';
 import { UPKEEP_CATEGORIES, type IntervalUnit, type UpkeepTask } from '../types/models';
 import { addInterval, formatRelativeDue, formatShortDate, todayIso } from '../lib/dates';
 import { UPKEEP_TEMPLATES, type UpkeepTemplate } from '../lib/templates';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
-import { IconPlus } from '../components/Icons';
 
 export const UpkeepView: React.FC = () => {
   const { upkeepTasks, assets, saveRecord, deleteRecord, completeUpkeepTask } = useHomebase();
@@ -101,26 +101,27 @@ export const UpkeepView: React.FC = () => {
   const isTemplateAdded = (tplTitle: string) =>
     upkeepTasks.some((t) => t.title.toLowerCase() === tplTitle.toLowerCase());
 
+  useFocusedRecord(['upkeep'], upkeepTasks, openEdit);
+
   return (
     <div>
       <div className="page-header">
         <div>
           <h1 className="page-title">Upkeep</h1>
-          <p className="page-subtitle">Recurring home maintenance schedules and completion log</p>
         </div>
         <div className="page-actions">
           <button type="button" className="btn" onClick={() => setLibraryOpen(true)}>
             Starter library
           </button>
           <button type="button" className="btn btn-primary" onClick={openNew}>
-            <IconPlus /> Task
+            Add task
           </button>
         </div>
       </div>
 
       {sorted.length === 0 ? (
         <EmptyState
-          message="No maintenance routines yet. Pick common tasks from the starter library or add your own."
+          message="No maintenance tasks yet. Example: replace toothbrush heads every 3 months."
           actionLabel="Open starter library"
           onAction={() => setLibraryOpen(true)}
           secondaryLabel="Add custom task"
@@ -316,7 +317,7 @@ export const UpkeepView: React.FC = () => {
               Cancel
             </button>
             <button type="submit" className="btn btn-primary">
-              Save
+              {editing ? 'Save changes' : 'Add task'}
             </button>
           </div>
         </form>
@@ -354,7 +355,7 @@ export const UpkeepView: React.FC = () => {
               Cancel
             </button>
             <button type="submit" className="btn btn-primary">
-              Confirm done
+              Mark done
             </button>
           </div>
         </form>

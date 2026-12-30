@@ -27,10 +27,20 @@ export interface DataStore {
   get<K extends EntityName>(entity: K, id: string): Promise<EntityMap[K] | null>;
   upsert<K extends EntityName>(entity: K, record: EntityMap[K]): Promise<EntityMap[K]>;
   softDelete<K extends EntityName>(entity: K, id: string): Promise<void>;
+  /** Runs a synchronous read-modify-write callback and commits all changes atomically. */
+  transact<T>(entities: EntityName[], fn: (tx: StoreTransaction) => T): Promise<T>;
   exportSnapshot(): Promise<HouseholdSnapshot>;
   importSnapshot(snapshot: HouseholdSnapshot): Promise<void>;
   clearAll(): Promise<void>;
   subscribe(listener: () => void): () => void;
+}
+
+export interface StoreTransaction {
+  readonly household: Household | null;
+  /** Returns active records unless includeDeleted is true. */
+  list<K extends EntityName>(entity: K, options?: { includeDeleted?: boolean }): EntityMap[K][];
+  get<K extends EntityName>(entity: K, id: string): EntityMap[K] | null;
+  put<K extends EntityName>(entity: K, record: EntityMap[K]): void;
 }
 
 export function createBaseRecord(householdId: string): BaseRecord {
@@ -286,6 +296,108 @@ export class IndexedDbDataStore implements DataStore {
       deletedAt: now,
       updatedAt: now,
     });
+  }
+
+  async transact<T>(entities: EntityName[], fn: (tx: StoreTransaction) => T): Promise<T> {
+    const names = Array.from(new Set(entities));
+    const db = await this.openDb();
+
+    const run = (data: Map<EntityName, Map<string, BaseRecord>>, household: Household | null) => {
+      const writes = new Map<EntityName, Map<string, BaseRecord>>();
+      const rows = (entity: EntityName): Map<string, BaseRecord> => {
+        const found = data.get(entity);
+        if (!found) throw new Error('Entity ' + entity + ' is not part of this transaction.');
+        return found;
+      };
+      const tx: StoreTransaction = {
+        household,
+        list: <K extends EntityName>(entity: K, options?: { includeDeleted?: boolean }) =>
+          Array.from(rows(entity).values())
+            .filter((r) => options?.includeDeleted || r.deletedAt === null)
+            .map((r) => structuredClone(r) as EntityMap[K]),
+        get: <K extends EntityName>(entity: K, id: string) => {
+          const r = rows(entity).get(id);
+          return r ? (structuredClone(r) as EntityMap[K]) : null;
+        },
+        put: <K extends EntityName>(entity: K, record: EntityMap[K]) => {
+          const next = touchRecord(structuredClone(record));
+          rows(entity).set(next.id, next);
+          let bucket = writes.get(entity);
+          if (!bucket) {
+            bucket = new Map();
+            writes.set(entity, bucket);
+          }
+          bucket.set(next.id, next);
+        },
+      };
+      return { result: fn(tx), writes };
+    };
+
+    const collect = (values: BaseRecord[]) => new Map(values.map((v) => [v.id, v]));
+
+    if (!db) {
+      const fb = this.readFallback();
+      const data = new Map<EntityName, Map<string, BaseRecord>>();
+      for (const name of names) {
+        data.set(name, collect(Object.values(fb.entities[name]) as BaseRecord[]));
+      }
+      const { result, writes } = run(data, fb.household);
+      if (writes.size > 0) {
+        for (const [name, bucket] of writes) {
+          for (const record of bucket.values()) {
+            (fb.entities[name] as Record<string, BaseRecord>)[record.id] = record;
+          }
+        }
+        this.writeFallback(fb);
+        this.notify();
+      }
+      return result;
+    }
+
+    let changed = false;
+    const result = await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction([META_STORE, ...names], 'readwrite');
+      const data = new Map<EntityName, Map<string, BaseRecord>>();
+      let household: Household | null = null;
+      let pending = names.length + 1;
+      let resultValue: T;
+      const ready = () => {
+        pending -= 1;
+        if (pending !== 0) return;
+        try {
+          const out = run(data, household);
+          resultValue = out.result;
+          for (const [name, bucket] of out.writes) {
+            const store = tx.objectStore(name);
+            for (const record of bucket.values()) store.put(record);
+          }
+          changed = out.writes.size > 0;
+        } catch (error) {
+          try {
+            tx.abort();
+          } catch {
+            // Already aborted.
+          }
+          reject(error);
+        }
+      };
+      const metaReq = tx.objectStore(META_STORE).get('household');
+      metaReq.onsuccess = () => {
+        household = (metaReq.result?.value as Household | undefined) ?? null;
+        ready();
+      };
+      for (const name of names) {
+        const req = tx.objectStore(name).getAll();
+        req.onsuccess = () => {
+          data.set(name, collect((req.result as BaseRecord[]) ?? []));
+          ready();
+        };
+      }
+      tx.oncomplete = () => resolve(resultValue);
+      tx.onabort = () => reject(tx.error ?? new Error('The save was cancelled.'));
+    });
+    if (changed) this.notify();
+    return result;
   }
 
   async exportSnapshot(): Promise<HouseholdSnapshot> {

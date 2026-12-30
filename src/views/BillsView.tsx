@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useHomebase } from '../store/HomebaseContext';
+import { useFocusedRecord } from '../lib/navigation';
 import { BILL_CATEGORIES, type Bill, type BillRecurrence } from '../types/models';
 import {
   computeInitialBillDueDate,
@@ -11,7 +12,6 @@ import {
 } from '../lib/dates';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
-import { IconPlus } from '../components/Icons';
 
 export const BillsView: React.FC = () => {
   const { bills, saveRecord, deleteRecord, markBillPaid } = useHomebase();
@@ -104,16 +104,17 @@ export const BillsView: React.FC = () => {
     setPayModalBill(null);
   };
 
+  useFocusedRecord(['bill'], bills, openEdit);
+
   return (
     <div>
       <div className="page-header">
         <div>
           <h1 className="page-title">Bills</h1>
-          <p className="page-subtitle">Recurring payees, due dates, autopay status, and payment history</p>
         </div>
         <div className="page-actions">
           <button type="button" className="btn btn-primary" onClick={openNew}>
-            <IconPlus /> Bill
+            Add bill
           </button>
         </div>
       </div>
@@ -139,7 +140,7 @@ export const BillsView: React.FC = () => {
 
       {sorted.length === 0 ? (
         <EmptyState
-          message="No bills tracked yet. Add your recurring utilities, housing, and subscriptions to see monthly totals and due dates."
+          message="No bills added."
           actionLabel="Add bill"
           onAction={openNew}
         />
@@ -154,7 +155,7 @@ export const BillsView: React.FC = () => {
                   <div className="list-row-main">
                     <div className="list-row-title">{bill.payee}</div>
                     <div className="list-row-meta">
-                      <span className="num" style={{ color: 'var(--text)', fontWeight: 500 }}>
+                      <span className="num" style={{ color: 'var(--text)', fontWeight: 600 }}>
                         {formatCurrency(bill.amountCents)}
                       </span>
                       <span>{bill.recurrence}</span>
@@ -351,7 +352,7 @@ export const BillsView: React.FC = () => {
               Cancel
             </button>
             <button type="submit" className="btn btn-primary">
-              Save
+              {editing ? 'Save changes' : 'Add bill'}
             </button>
           </div>
         </form>

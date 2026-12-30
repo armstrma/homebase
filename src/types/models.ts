@@ -48,7 +48,30 @@ export const STORES = [
 
 export type StoreName = (typeof STORES)[number];
 
+export interface RestockCycle {
+  /** Current low-stock cycle has been added to groceries or dismissed. */
+  lowHandled: boolean;
+  /** Recurring purchase date that has been added to groceries or dismissed. */
+  recurringHandled: string | null;
+}
+
+export interface GroceryRestock {
+  quantity: number;
+  previousLastPurchasedAt: string | null;
+  previousNextRestockAt: string | null;
+  appliedLastPurchasedAt: string;
+  appliedNextRestockAt: string | null;
+  previousCycle: RestockCycle;
+}
+
+export type GrocerySource = 'low-stock' | 'recurring' | 'low-stock-and-recurring' | 'inventory';
+
 export interface GroceryItem extends BaseRecord {
+  /** Numeric amount to add to the linked inventory item when checked. */
+  restockQuantity?: number;
+  restockUnit?: string;
+  source?: GrocerySource;
+  restocked?: GroceryRestock | null;
   name: string;
   quantity: string;
   store: string;
@@ -149,6 +172,8 @@ export interface InventoryItem extends BaseRecord {
   cadenceDays: number | null;
   lastPurchasedAt: string | null; // YYYY-MM-DD
   nextRestockAt: string | null; // YYYY-MM-DD
+  reorderQuantity?: number | null;
+  restockCycle?: RestockCycle;
   notes: string;
 }
 

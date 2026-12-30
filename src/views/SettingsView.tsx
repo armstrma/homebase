@@ -63,9 +63,9 @@ export const SettingsView: React.FC = () => {
       const parsed = JSON.parse(text) as HouseholdSnapshot;
       await importSnapshot(parsed);
       setHhName(parsed.household.name);
-      setStatusMsg('Backup imported successfully.');
+      setStatusMsg('Data imported.');
     } catch {
-      setStatusMsg('Import failed: invalid Homebase JSON backup.');
+      setStatusMsg('Could not import this file. Choose a JSON file created with Export data.');
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
@@ -73,8 +73,8 @@ export const SettingsView: React.FC = () => {
 
   const handleLoadDemo = async () => {
     await loadDemoHousehold();
-    setHhName('Demo Household (Santa Clarita)');
-    setStatusMsg('Demo household loaded.');
+    setHhName('Sample Household');
+    setStatusMsg('Sample data loaded.');
   };
 
   const handleClear = async () => {
@@ -89,7 +89,6 @@ export const SettingsView: React.FC = () => {
       <div className="page-header">
         <div>
           <h1 className="page-title">Settings</h1>
-          <p className="page-subtitle">Household members, appearance, backup, and local data</p>
         </div>
       </div>
 
@@ -114,8 +113,8 @@ export const SettingsView: React.FC = () => {
             onChange={(e) => setHhName(e.target.value)}
           />
           <button type="submit" className="btn btn-primary">
-            Save
-          </button>
+              Save name
+            </button>
         </form>
       </section>
 
@@ -196,18 +195,18 @@ export const SettingsView: React.FC = () => {
           <h2 className="section-title">Backup &amp; privacy</h2>
         </div>
         <p className="muted" style={{ marginTop: 0 }}>
-          All data stays in your browser&apos;s IndexedDB storage. Nothing is sent over the network. Export a JSON snapshot anytime for backup.
+          Data is stored only in this browser. Export a JSON file to back it up or move it to another device.
         </p>
         <div className="page-actions">
           <button type="button" className="btn" onClick={() => void handleExport()}>
-            Export JSON backup
+            Export data
           </button>
           <button
             type="button"
             className="btn"
             onClick={() => fileInputRef.current?.click()}
           >
-            Import JSON backup
+            Import data
           </button>
           <input
             ref={fileInputRef}
@@ -217,7 +216,7 @@ export const SettingsView: React.FC = () => {
             onChange={(e) => void handleImportFile(e)}
           />
           <button type="button" className="btn" onClick={() => void handleLoadDemo()}>
-            Load demo household
+            Load sample data
           </button>
         </div>
       </section>

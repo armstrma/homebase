@@ -1,4 +1,4 @@
-import type { Bill, CalendarEvent, Chore, UpkeepTask } from '../types/models';
+import type { Asset, Bill, CalendarEvent, Chore, InventoryItem, UpkeepTask } from '../types/models';
 import { addDays, formatCurrency } from './dates';
 
 function escapeIcs(text: string): string {
@@ -24,6 +24,8 @@ export function buildIcsExport(input: {
   bills: Bill[];
   upkeepTasks: UpkeepTask[];
   chores: Chore[];
+  inventoryItems?: InventoryItem[];
+  assets?: Asset[];
 }): string {
   const nowStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
   const lines: string[] = [
@@ -81,6 +83,25 @@ export function buildIcsExport(input: {
     lines.push(`DTEND;VALUE=DATE:${isoToIcsDate(addDays(c.nextDueAt, 1))}`);
     lines.push(`SUMMARY:${escapeIcs(`Chore: ${c.title}`)}`);
     if (c.notes) lines.push(`DESCRIPTION:${escapeIcs(c.notes)}`);
+    lines.push('END:VEVENT');
+  }
+
+  const extra = [
+    ...(input.inventoryItems ?? [])
+      .filter((inv) => inv.nextRestockAt)
+      .map((inv) => ({ uid: 'purchase-' + inv.id, date: inv.nextRestockAt!, title: 'Buy: ' + inv.name, notes: inv.notes })),
+    ...(input.assets ?? [])
+      .filter((asset) => asset.warrantyExpiresAt)
+      .map((asset) => ({ uid: 'warranty-' + asset.id, date: asset.warrantyExpiresAt!, title: 'Warranty expires: ' + asset.name, notes: asset.notes })),
+  ];
+  for (const item of extra) {
+    lines.push('BEGIN:VEVENT');
+    lines.push('UID:' + item.uid + '@homebase.local');
+    lines.push('DTSTAMP:' + nowStamp);
+    lines.push('DTSTART;VALUE=DATE:' + isoToIcsDate(item.date));
+    lines.push('DTEND;VALUE=DATE:' + isoToIcsDate(addDays(item.date, 1)));
+    lines.push('SUMMARY:' + escapeIcs(item.title));
+    if (item.notes) lines.push('DESCRIPTION:' + escapeIcs(item.notes));
     lines.push('END:VEVENT');
   }
 

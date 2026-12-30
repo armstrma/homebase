@@ -1,8 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useHomebase } from '../store/HomebaseContext';
-import { STORES } from '../types/models';
+import { STORES, type GrocerySource } from '../types/models';
 import { todayIso, addDays } from '../lib/dates';
 import { EmptyState } from '../components/EmptyState';
+
+const SOURCE_LABELS: Record<GrocerySource, string> = {
+  'low-stock': 'Low stock',
+  recurring: 'Recurring',
+  'low-stock-and-recurring': 'Low stock and recurring',
+  inventory: 'From inventory',
+};
 
 export const ListsView: React.FC = () => {
   const {
@@ -16,6 +23,7 @@ export const ListsView: React.FC = () => {
   } = useHomebase();
 
   const [name, setName] = useState('');
+  const nameRef = useRef<HTMLInputElement>(null);
   const [quantity, setQuantity] = useState('');
   const [store, setStore] = useState<string>(STORES[0]);
   const [filterStore, setFilterStore] = useState<string>('ALL');
@@ -73,10 +81,13 @@ export const ListsView: React.FC = () => {
   const suggestedRestocks = inventoryItems.filter((item) => {
     const needs = item.quantity <= item.reorderThreshold || (item.nextRestockAt !== null && item.nextRestockAt <= weekOut);
     if (!needs) return false;
-    return !groceryItems.some(
-      (g) => !g.checked && (g.inventoryItemId === item.id || g.name.toLowerCase() === item.name.toLowerCase())
-    );
+    return !groceryItems.some((g) => !g.checked && g.inventoryItemId === item.id);
   });
+
+  const filteredSuggestions =
+    filterStore === 'ALL'
+      ? suggestedRestocks
+      : suggestedRestocks.filter((inv) => (inv.preferredStore || 'Other') === filterStore);
 
   return (
     <div>
@@ -113,8 +124,9 @@ export const ListsView: React.FC = () => {
       <form className="quick-add" onSubmit={(e) => void handleQuickAdd(e)}>
         <input
           className="input"
+          ref={nameRef}
           aria-label="Grocery item name"
-          placeholder="Add item (e.g. Organic whole milk)"
+          placeholder="Item name"
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
@@ -139,7 +151,7 @@ export const ListsView: React.FC = () => {
           ))}
         </select>
         <button type="submit" className="btn btn-primary">
-          Add
+          Add item
         </button>
       </form>
 
@@ -151,7 +163,7 @@ export const ListsView: React.FC = () => {
           onAction={() => setFilterStore('ALL')}
         />
       ) : (
-        <EmptyState message="Grocery list is empty. Type an item above, pick a store, and press Add." />
+        <EmptyState message="Grocery list is empty." actionLabel="Add item" onAction={() => nameRef.current?.focus()} />
       )
       ) : (
         grouped.map((group) => (
@@ -177,10 +189,13 @@ export const ListsView: React.FC = () => {
                       <span className={`list-row-title ${item.checked ? 'checked' : ''}`}>
                         {item.name}
                       </span>
-                      {(item.quantity || item.notes) && (
+                      {(item.quantity || item.notes || item.inventoryItemId) && (
                         <span className="list-row-meta">
+                          {item.source && <span>{SOURCE_LABELS[item.source]}</span>}
+                          {!item.source && item.inventoryItemId && <span>From inventory</span>}
                           {item.quantity && <span className="num">{item.quantity}</span>}
                           {item.notes && <span>{item.notes}</span>}
+                          {item.restocked && <span>Added to inventory</span>}
                         </span>
                       )}
                     </span>
@@ -202,13 +217,13 @@ export const ListsView: React.FC = () => {
         ))
       )}
 
-      {suggestedRestocks.length > 0 && (
+      {filteredSuggestions.length > 0 && (
         <section className="section" style={{ marginTop: 24 }}>
           <div className="section-head">
-            <h2 className="section-title">Low inventory &amp; restocks due</h2>
+            <h2 className="section-title">Not on grocery list</h2>
           </div>
           <div className="list">
-            {suggestedRestocks.map((inv) => (
+            {filteredSuggestions.map((inv) => (
               <div className="list-row" key={inv.id}>
                 <div className="list-row-main">
                   <div className="list-row-title">{inv.name}</div>

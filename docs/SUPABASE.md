@@ -3,7 +3,7 @@
 Homebase v1 runs completely offline in the browser using `IndexedDbDataStore`. Every entity and persistence call is already structured behind the async `DataStore` interface (`src/store/dataStore.ts`) so a `SupabaseDataStore` adapter can be plugged in with no component rewrites:
 
 - Every record uses a client-generated UUID v4 (`id`), a `householdId` foreign key, ISO-8601 `createdAt` / `updatedAt` timestamps, and soft deletes via `deletedAt`.
-- All reads and writes are asynchronous through `DataStore` (`list`, `get`, `upsert`, `softDelete`, `subscribe`, `exportSnapshot`, `importSnapshot`).
+- All reads and writes are asynchronous through `DataStore` (`list`, `get`, `upsert`, `softDelete`, `transact`, `subscribe`, `exportSnapshot`, `importSnapshot`).
 - No component touches `localStorage` or `indexedDB` directly.
 
 ## 1. Draft Postgres Schema & RLS Policies
@@ -69,6 +69,8 @@ create table public.inventory_items (
   cadence_days integer,
   last_purchased_at date,
   next_restock_at date,
+  reorder_quantity numeric check (reorder_quantity is null or reorder_quantity > 0),
+  restock_cycle jsonb,
   notes text not null default '',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -85,12 +87,18 @@ create table public.grocery_items (
   store text not null default 'Other',
   checked boolean not null default false,
   inventory_item_id uuid references public.inventory_items(id) on delete set null,
+  restock_quantity numeric check (restock_quantity is null or restock_quantity > 0),
+  restock_unit text,
+  source text check (source in ('low-stock', 'recurring', 'low-stock-and-recurring', 'inventory')),
+  restocked jsonb,
   notes text not null default '',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   deleted_at timestamptz
 );
 create index idx_grocery_items_hh on public.grocery_items (household_id, store) where deleted_at is null;
+create unique index idx_grocery_items_open_inventory on public.grocery_items (household_id, inventory_item_id)
+  where deleted_at is null and checked = false and inventory_item_id is not null;
 
 -- 6. Capitalized Assets
 create table public.assets (
@@ -252,6 +260,33 @@ create policy "Members can access bills"
   with check (public.is_household_member(household_id));
 ```
 
+## Inventory restocking and atomic changes
+
+These fields are optional in the local version-1 JSON backup, so v1 backups import without a migration. Map them between camelCase and the snake_case columns above.
+
+- `inventory_items.reorder_quantity`: preferred purchase amount. If absent, the app uses 1, increasing it as needed to bring stock one unit above `reorder_threshold`.
+- `inventory_items.restock_cycle`: `{ "lowHandled": boolean, "recurringHandled": "YYYY-MM-DD" | null }`. Records the low-stock and recurring-purchase cycles already added to groceries. Removing an unpurchased line therefore doesn't recreate it until a new cycle starts.
+- `grocery_items.restock_quantity`, `restock_unit`, `source`: numeric purchase amount, unit, and reason the line was created. Existing grocery rows with no `inventory_item_id` remain manual.
+- `grocery_items.restocked`: null, or the amount added and the previous inventory dates and cycle, used to reverse a checkout.
+- Calendar entries for recurring purchases and warranty expirations are derived in `src/lib/calendar.ts`; they are not stored as calendar events.
+
+Existing RLS policies on `inventory_items` and `grocery_items` cover the added columns.
+
+To migrate an existing database:
+
+```sql
+alter table public.inventory_items
+  add column reorder_quantity numeric check (reorder_quantity is null or reorder_quantity > 0),
+  add column restock_cycle jsonb;
+alter table public.grocery_items
+  add column restock_quantity numeric check (restock_quantity is null or restock_quantity > 0),
+  add column restock_unit text,
+  add column source text check (source in ('low-stock', 'recurring', 'low-stock-and-recurring', 'inventory')),
+  add column restocked jsonb;
+```
+
+Before creating the unique open-grocery index on an existing database, resolve any duplicate open grocery lines for the same inventory item.
+
 ## 2. Steps to Add `SupabaseDataStore` + Auth
 
 1. **Install the client**:
@@ -268,6 +303,8 @@ create policy "Members can access bills"
    - In `list(entity, { includeDeleted })`, query `.from(table).select('*').eq('household_id', householdId)` and add `.is('deleted_at', null)` unless `includeDeleted` is true.
    - In `upsert(entity, record)`, call `.from(table).upsert(toRow(record))`.
    - In `softDelete(entity, id)`, call `.from(table).update({ deleted_at: now, updated_at: now }).eq('id', id)`.
+   - Implement `transact(entities, fn)` with a Postgres RPC function that runs in one database transaction, uses `security invoker` (so RLS still applies), and locks the affected household rows. Do not implement it as separate upsert requests.
+   - Generate groceries, check or uncheck linked grocery lines, and delete inventory or restore a deletion must each commit the grocery and inventory writes together. Apply the same rules as `src/lib/restock.ts`.
    - In `subscribe(listener)`, attach a Supabase Realtime channel listening to `postgres_changes` filtered by `household_id=eq.${householdId}` and invoke `listener()`.
 4. **Add Auth & Household onboarding**:
    - Wrap `HomebaseProvider` with a lightweight Auth gate using `supabase.auth.signInWithOtp` (magic link) or email/password.

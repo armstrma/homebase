@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type {
   Asset,
   Bill,
@@ -17,6 +17,16 @@ import type {
 import { addDays, addInterval, nextBillDueDate, nextChoreDueDate, todayIso } from '../lib/dates';
 import { buildDemoSnapshot } from '../lib/demoData';
 import { createBaseRecord, defaultDataStore, type DataStore } from './dataStore';
+import {
+  RESTOCK_ENTITIES,
+  addInventoryLine,
+  deleteWithHistory,
+  deletionEntities,
+  reconcileRestocks,
+  restoreDeletion,
+  setGroceryChecked,
+  type Deletion,
+} from '../lib/restock';
 
 interface HomebaseState {
   loading: boolean;
@@ -46,6 +56,12 @@ interface HomebaseContextValue extends HomebaseState {
   completeChore: (chore: Chore, doneAt?: string) => Promise<void>;
   markBillPaid: (bill: Bill, amountCents?: number, note?: string, paidAt?: string) => Promise<void>;
   addInventoryToGrocery: (item: InventoryItem) => Promise<void>;
+  adjustInventoryQuantity: (item: InventoryItem, delta: number) => Promise<void>;
+  deletion: Deletion | null;
+  undoDeletion: () => Promise<void>;
+  dismissDeletion: () => void;
+  storageError: string | null;
+  dismissStorageError: () => void;
   markInventoryRestocked: (item: InventoryItem, newQty: number) => Promise<void>;
   loadDemoHousehold: () => Promise<void>;
   exportSnapshot: () => Promise<HouseholdSnapshot>;
@@ -73,7 +89,12 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
     assets: [],
   });
 
+  const [deletion, setDeletion] = useState<Deletion | null>(null);
+  const [storageError, setStorageError] = useState<string | null>(null);
+
+  const refreshSequence = useRef(0);
   const refresh = useCallback(async () => {
+    const sequence = ++refreshSequence.current;
     const [
       household,
       theme,
@@ -98,6 +119,7 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
       store.list('assets'),
     ]);
 
+    if (sequence !== refreshSequence.current) return;
     setState({
       loading: false,
       household,
@@ -114,10 +136,62 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
   }, [store]);
 
   useEffect(() => {
-    void refresh();
-    return store.subscribe(() => {
-      void refresh();
+    let active = true;
+    let running = false;
+    let rerun = false;
+
+    const report = () => {
+      if (active) setStorageError('Could not save or load household data. Reload the page and try again.');
+    };
+
+    const syncRestocks = async () => {
+      if (running) {
+        rerun = true;
+        return;
+      }
+      running = true;
+      try {
+        do {
+          rerun = false;
+          await store.transact(RESTOCK_ENTITIES, (tx) => reconcileRestocks(tx, todayIso()));
+        } while (rerun && active);
+      } catch {
+        report();
+      } finally {
+        running = false;
+      }
+    };
+
+    void refresh().catch(report);
+    void syncRestocks();
+    const unsubscribe = store.subscribe(() => {
+      void refresh().catch(report);
+      void syncRestocks();
     });
+
+    const onReturn = () => {
+      if (document.visibilityState === 'visible') {
+        void refresh().catch(report);
+        void syncRestocks();
+      }
+    };
+    let lastDay = todayIso();
+    const timer = window.setInterval(() => {
+      if (todayIso() !== lastDay) {
+        lastDay = todayIso();
+        void syncRestocks();
+      }
+    }, 60_000);
+
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
+    return () => {
+      active = false;
+      unsubscribe();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('focus', onReturn);
+    };
   }, [store, refresh]);
 
   useEffect(() => {
@@ -146,6 +220,11 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
       const existing = await store.get(entity, data.id);
       if (existing) {
         const merged = { ...existing, ...data, deletedAt: null } as EntityMap[K];
+        if (entity === 'inventoryItems') {
+          const current = existing as unknown as InventoryItem;
+          const next = merged as unknown as InventoryItem;
+          if (current.restockCycle) next.restockCycle = current.restockCycle;
+        }
         return store.upsert(entity, merged);
       }
     }
@@ -155,17 +234,51 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
   }, [state.household, store]);
 
   const deleteRecord = useCallback(async <K extends EntityName>(entity: K, id: string) => {
-    await store.softDelete(entity, id);
+    try {
+      const result = await store.transact(deletionEntities(entity), (tx) => deleteWithHistory(tx, entity, id));
+      if (result) setDeletion(result);
+    } catch (error) {
+      setStorageError('Could not delete the item. Try deleting it again.');
+      throw error;
+    }
   }, [store]);
 
+  const undoDeletion = useCallback(async () => {
+    if (!deletion) return;
+    try {
+      const entities = Array.from(new Set(deletion.records.map((r) => r.entity)));
+      if (entities.includes('groceryItems') && !entities.includes('inventoryItems')) {
+        entities.push('inventoryItems');
+      }
+      await store.transact(entities, (tx) => restoreDeletion(tx, deletion, todayIso()));
+      setDeletion(null);
+    } catch {
+      setStorageError('Could not restore the deleted item. Try Undo again.');
+    }
+  }, [deletion, store]);
+
   const toggleGroceryItem = useCallback(async (item: GroceryItem) => {
-    await store.upsert('groceryItems', { ...item, checked: !item.checked });
+    try {
+      await store.transact(RESTOCK_ENTITIES, (tx) =>
+        setGroceryChecked(tx, item.id, !item.checked, todayIso())
+      );
+    } catch {
+      setStorageError('Could not update the grocery item or its inventory. Try again.');
+    }
   }, [store]);
 
   const clearCheckedGroceries = useCallback(async () => {
-    const checked = state.groceryItems.filter((g) => g.checked);
-    await Promise.all(checked.map((g) => store.softDelete('groceryItems', g.id)));
-  }, [state.groceryItems, store]);
+    const now = new Date().toISOString();
+    try {
+      await store.transact(['groceryItems'], (tx) => {
+        for (const g of tx.list('groceryItems')) {
+          if (g.checked) tx.put('groceryItems', { ...g, deletedAt: now });
+        }
+      });
+    } catch {
+      setStorageError('Could not clear checked grocery items. Try again.');
+    }
+  }, [store]);
 
   const completeUpkeepTask = useCallback(async (task: UpkeepTask, note = '', doneAt = todayIso()) => {
     const nextDue = addInterval(doneAt, task.intervalValue, task.intervalUnit);
@@ -209,43 +322,64 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
   }, [store]);
 
   const addInventoryToGrocery = useCallback(async (item: InventoryItem) => {
-    const household = state.household ?? (await store.getHousehold());
-    const existing = state.groceryItems.find(
-      (g) => !g.checked && (g.inventoryItemId === item.id || g.name.toLowerCase() === item.name.toLowerCase())
-    );
-    if (existing) return;
-    const base = createBaseRecord(household.id);
-    await store.upsert('groceryItems', {
-      ...base,
-      name: item.name,
-      quantity: item.unit ? `1 ${item.unit}` : '1',
-      store: item.preferredStore || 'Other',
-      checked: false,
-      inventoryItemId: item.id,
-      notes: item.location ? `For ${item.location}` : '',
-    });
-  }, [state.household, state.groceryItems, store]);
+    try {
+      await store.transact(RESTOCK_ENTITIES, (tx) => addInventoryLine(tx, item.id, todayIso()));
+    } catch {
+      setStorageError('Could not add the item to the grocery list. Try again.');
+    }
+  }, [store]);
+
+  const adjustInventoryQuantity = useCallback(async (item: InventoryItem, delta: number) => {
+    try {
+      await store.transact(['inventoryItems'], (tx) => {
+        const current = tx.get('inventoryItems', item.id);
+        if (!current || current.deletedAt) return;
+        tx.put('inventoryItems', {
+          ...current,
+          quantity: Math.max(0, Math.round((current.quantity + delta) * 1000) / 1000),
+        });
+      });
+    } catch {
+      setStorageError('Could not update the inventory quantity. Try again.');
+    }
+  }, [store]);
 
   const markInventoryRestocked = useCallback(async (item: InventoryItem, newQty: number) => {
     const today = todayIso();
-    const nextRestock = item.cadenceDays ? addDays(today, item.cadenceDays) : item.nextRestockAt;
-    await store.upsert('inventoryItems', {
-      ...item,
-      quantity: Math.max(0, newQty),
-      lastPurchasedAt: today,
-      nextRestockAt: nextRestock,
-    });
+    try {
+      await store.transact(['inventoryItems'], (tx) => {
+        const current = tx.get('inventoryItems', item.id);
+        if (!current || current.deletedAt) return;
+        // Apply the requested change to the latest stored quantity.
+        const delta = newQty - item.quantity;
+        tx.put('inventoryItems', {
+          ...current,
+          quantity: Math.max(0, current.quantity + delta),
+          lastPurchasedAt: today,
+          nextRestockAt: current.cadenceDays ? addDays(today, current.cadenceDays) : current.nextRestockAt,
+        });
+      });
+    } catch {
+      setStorageError('Could not update the inventory quantity. Try again.');
+    }
   }, [store]);
 
   const loadDemoHousehold = useCallback(async () => {
     const household = state.household ?? (await store.getHousehold());
     const snapshot = buildDemoSnapshot(household.id);
     await store.importSnapshot(snapshot);
+    setDeletion(null);
   }, [state.household, store]);
 
   const exportSnapshot = useCallback(() => store.exportSnapshot(), [store]);
-  const importSnapshot = useCallback((snapshot: HouseholdSnapshot) => store.importSnapshot(snapshot), [store]);
-  const clearAllData = useCallback(() => store.clearAll(), [store]);
+  const importSnapshot = useCallback(async (snapshot: HouseholdSnapshot) => {
+    await store.importSnapshot(snapshot);
+    setDeletion(null);
+  }, [store]);
+  const clearAllData = useCallback(async () => {
+    await store.clearAll();
+    setDeletion(null);
+  }, [store]);
 
   return (
     <HomebaseContext.Provider
@@ -261,7 +395,13 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
         completeChore,
         markBillPaid,
         addInventoryToGrocery,
+        adjustInventoryQuantity,
         markInventoryRestocked,
+        deletion,
+        undoDeletion,
+        dismissDeletion: () => setDeletion(null),
+        storageError,
+        dismissStorageError: () => setStorageError(null),
         loadDemoHousehold,
         exportSnapshot,
         importSnapshot,
