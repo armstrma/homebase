@@ -10,6 +10,12 @@ export interface Household {
   id: string;
   name: string;
   isDemo: boolean;
+  /** Maintenance reserve balance, in cents. Null when not recorded. */
+  reserveBalanceCents?: number | null;
+  /** Date the reserve balance was recorded. */
+  reserveBalanceAsOf?: string | null;
+  /** Annual replacement-cost inflation for the reserve study, in percent. Null means the default. */
+  reserveInflationPercent?: number | null;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -247,6 +253,10 @@ export interface Asset extends BaseRecord {
   serialNumber: string;
   location: string;
   notes: string;
+  /** Replacement cost override for the reserve study, in cents. Null uses the inflated estimate. */
+  replacementCostCents?: number | null;
+  /** Leave this asset out of the maintenance reserve study. */
+  excludeFromReserve?: boolean;
 }
 
 export type EntityName =
@@ -277,7 +287,7 @@ export interface EntityMap {
 }
 
 export interface HouseholdSnapshot {
-  version: 4;
+  version: 5;
   exportedAt: string;
   household: Household;
   members: Member[];
@@ -303,4 +313,5 @@ export type NavSection =
   | 'chores'
   | 'bills'
   | 'stuff'
-  | 'settings';
+  | 'settings'
+  | 'insights';

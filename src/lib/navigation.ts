@@ -7,7 +7,7 @@ export interface Route {
   source: CalendarSource | null;
 }
 
-const SECTIONS: NavSection[] = ['today', 'calendar', 'lists', 'upkeep', 'chores', 'bills', 'stuff', 'settings'];
+const SECTIONS: NavSection[] = ['today', 'calendar', 'lists', 'upkeep', 'chores', 'bills', 'stuff', 'insights', 'settings'];
 const KIND_SECTION: Record<CalItemKind, NavSection> = {
   event: 'calendar',
   bill: 'bills',

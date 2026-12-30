@@ -2,7 +2,7 @@
 
 ## Migration checklist
 
-1. Create the tables for the current schema, version 4, including the version 2, version 3, and version 4 additions below.
+1. Create the tables for the current schema, version 5, including the version 2, version 3, version 4, and version 5 additions below.
 2. Resolve duplicates before creating the unique indexes: one open grocery line per inventory item, and one active chore assignment per chore and member.
 3. Keep monetary amounts as integer cents, calendar dates as `YYYY-MM-DD`, and timestamps as ISO 8601 UTC.
 4. Keep `sequence` and the `previous*` undo columns on `completions` and `bill_payments` as plain columns.
@@ -29,9 +29,13 @@ create table public.households (
   id uuid primary key default gen_random_uuid(),
   name text not null default 'My Household',
   is_demo boolean not null default false,
+  reserve_balance_cents integer check (reserve_balance_cents is null or reserve_balance_cents >= 0),
+  reserve_balance_as_of date,
+  reserve_inflation_percent numeric(5, 2) check (reserve_inflation_percent is null or (reserve_inflation_percent >= 0 and reserve_inflation_percent <= 100)),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  deleted_at timestamptz
+  deleted_at timestamptz,
+  check ((reserve_balance_cents is null) = (reserve_balance_as_of is null))
 );
 
 -- 2. Household Members (links optional auth.users account to a household)
@@ -127,6 +131,8 @@ create table public.assets (
   serial_number text not null default '',
   location text not null default '',
   notes text not null default '',
+  replacement_cost_cents integer check (replacement_cost_cents is null or replacement_cost_cents >= 0),
+  exclude_from_reserve boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   deleted_at timestamptz,
@@ -763,3 +769,14 @@ create policy "Members can access bills"
    - On first sign-in, if the user has no `household_members` row, create a `households` row and an `owner` row in `household_members` (or offer to import an existing local JSON backup via `importSnapshot`).
 5. **Swap the store in `src/main.tsx`**:
    - Pass `<HomebaseProvider store={supabaseStore}>` when signed in, or keep `IndexedDbDataStore` as an offline-first cache with background sync using `updated_at` and `deleted_at`.
+
+## Schema version 5: maintenance reserve
+
+IndexedDB version 5 upgrades `homebase_db_v1` in place. The localStorage fallback and imported version-1 through version-4 JSON backups use the same migration. Existing assets get `replacementCostCents = null` and `excludeFromReserve = false`. Households without reserve settings read them as null. Version-1 through version-4 backups remain importable; version-5 backups cannot be imported by previous app versions.
+
+- `assets.replacement_cost_cents` maps to `Asset.replacementCostCents`. Null means the reserve study estimates replacement cost as the original cost (price plus additional costs) inflated to the replacement year.
+- `assets.exclude_from_reserve` maps to `Asset.excludeFromReserve`. Excluded and disposed assets are left out of the reserve study.
+- `households.reserve_balance_cents` and `reserve_balance_as_of` map to `Household.reserveBalanceCents` and `reserveBalanceAsOf`. Both are null or both are set.
+- `households.reserve_inflation_percent` maps to `Household.reserveInflationPercent`. Null means the default of 3% per year.
+- Reserve results (age, life used, replacement cost, fully funded amount, contributions, funded percent) are derived in `src/lib/reserve.ts` and are not stored. Linked loan balances appear for reference only and do not change the reserve math.
+- `DataStore.updateHousehold` accepts the three reserve fields in addition to `name` and `isDemo`.

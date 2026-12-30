@@ -61,6 +61,10 @@ export function buildDemoSnapshot(householdId: string): HouseholdSnapshot {
     }
     snapshot.bills.push(bill);
   }
+  // Sample reserve balance, recorded at the start of this month.
+  snapshot.household.reserveBalanceCents = 900000;
+  snapshot.household.reserveBalanceAsOf = todayIso().slice(0, 8) + '01';
+  snapshot.household.reserveInflationPercent = null;
   return snapshot;
 }
 
@@ -217,6 +221,63 @@ function buildInitialDemoSnapshot(householdId: string): unknown {
         serialNumber: 'SAMPLE-VIN-03',
         location: 'Garage',
         notes: '',
+        ...makeMeta(),
+      },
+      {
+        id: crypto.randomUUID(),
+        name: 'Sample: Water heater',
+        category: 'Plumbing & Water',
+        purchaseDate: addMonthsClamped(today, -139),
+        costCents: 240000,
+        usefulLifeYears: 12,
+        salvageValueCents: 0,
+        warrantyExpiresAt: null,
+        serialNumber: '',
+        location: 'Garage',
+        notes: '',
+        ...makeMeta(),
+      },
+      {
+        id: crypto.randomUUID(),
+        name: 'Sample: Refrigerator',
+        category: 'Appliances',
+        purchaseDate: addMonthsClamped(today, -80),
+        costCents: 280000,
+        usefulLifeYears: 13,
+        salvageValueCents: 0,
+        warrantyExpiresAt: null,
+        serialNumber: '',
+        location: 'Kitchen',
+        notes: '',
+        ...makeMeta(),
+      },
+      {
+        id: crypto.randomUUID(),
+        name: 'Sample: Washer and dryer pair',
+        category: 'Appliances',
+        purchaseDate: addMonthsClamped(today, -128),
+        costCents: 190000,
+        usefulLifeYears: 10,
+        salvageValueCents: 0,
+        warrantyExpiresAt: null,
+        serialNumber: '',
+        location: 'Laundry room',
+        notes: '',
+        ...makeMeta(),
+      },
+      {
+        id: crypto.randomUUID(),
+        name: 'Sample: Whole-house water filtration and softener system',
+        category: 'Plumbing & Water',
+        purchaseDate: addMonthsClamped(today, -50),
+        costCents: 320000,
+        usefulLifeYears: 15,
+        salvageValueCents: 0,
+        warrantyExpiresAt: null,
+        serialNumber: '',
+        location: '',
+        notes: '',
+        replacementCostCents: 400000,
         ...makeMeta(),
       },
     ],

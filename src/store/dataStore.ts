@@ -12,7 +12,9 @@ export { ENTITY_NAMES };
 
 export interface DataStore {
   getHousehold(): Promise<Household>;
-  updateHousehold(patch: Partial<Pick<Household, 'name' | 'isDemo'>>): Promise<Household>;
+  updateHousehold(
+    patch: Partial<Pick<Household, 'name' | 'isDemo' | 'reserveBalanceCents' | 'reserveBalanceAsOf' | 'reserveInflationPercent'>>
+  ): Promise<Household>;
   getTheme(): Promise<ThemeMode>;
   setTheme(mode: ThemeMode): Promise<void>;
   list<K extends EntityName>(entity: K, options?: { includeDeleted?: boolean }): Promise<EntityMap[K][]>;
@@ -472,7 +474,7 @@ export class IndexedDbDataStore implements DataStore {
       );
       return structuredClone({
         ...entities,
-        version: 4,
+        version: 5,
         exportedAt: new Date().toISOString(),
         household,
       }) as unknown as HouseholdSnapshot;
@@ -481,7 +483,7 @@ export class IndexedDbDataStore implements DataStore {
     return new Promise((resolve, reject) => {
       const tx = db.transaction([META_STORE, ...ENTITY_NAMES], 'readonly');
       const snapshot: Record<string, unknown> = {
-        version: 4,
+        version: 5,
         exportedAt: new Date().toISOString(),
         household,
       };

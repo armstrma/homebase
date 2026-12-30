@@ -21,7 +21,7 @@ export const ENTITY_NAMES: EntityName[] = [
 ];
 
 export const LEGACY_ENTITIES: EntityName[] = ENTITY_NAMES.slice(0, 8);
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 type Row = Record<string, any>;
 export type RawEntities = Partial<Record<EntityName, Row[]>>;
@@ -178,6 +178,17 @@ export function migrateToV4(input: RawEntities): RawEntities {
   };
 }
 
+export function migrateToV5(input: RawEntities): RawEntities {
+  return {
+    ...input,
+    assets: (input.assets ?? []).map((asset) => ({
+      ...asset,
+      replacementCostCents: asset.replacementCostCents ?? null,
+      excludeFromReserve: asset.excludeFromReserve ?? false,
+    })),
+  };
+}
+
 function isDate(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const d = new Date(value + 'T00:00:00Z');
@@ -189,6 +200,7 @@ export const migrations: Record<number, (data: RawEntities) => RawEntities> = {
   2: migrateToV2,
   3: migrateToV3,
   4: migrateToV4,
+  5: migrateToV5,
 };
 
 export function upgradeEntities(data: RawEntities, fromVersion: number): RawEntities {
@@ -215,7 +227,7 @@ function validateRows(rows: unknown, name: string): asserts rows is Row[] {
 
 /** Validates and upgrades an imported backup without touching stored data. */
 export function parseSnapshot(input: unknown): HouseholdSnapshot {
-  if (!isObject(input) || (input.version !== 1 && input.version !== 2 && input.version !== 3 && input.version !== 4) ||
+  if (!isObject(input) || (input.version !== 1 && input.version !== 2 && input.version !== 3 && input.version !== 4 && input.version !== 5) ||
       !isObject(input.household) || !nonEmpty(input.household.id)) {
     return invalid('unsupported version or missing household.');
   }
@@ -286,6 +298,35 @@ export function parseSnapshot(input: unknown): HouseholdSnapshot {
     }
   }
 
+  for (const asset of upgraded.assets ?? []) {
+    const replacement = asset.replacementCostCents;
+    if (replacement !== undefined && replacement !== null &&
+        (typeof replacement !== 'number' || !Number.isSafeInteger(replacement) || replacement < 0)) {
+      invalid('assets contains an invalid replacement cost.');
+    }
+    if (asset.excludeFromReserve !== undefined && typeof asset.excludeFromReserve !== 'boolean') {
+      invalid('assets contains an invalid reserve exclusion.');
+    }
+  }
+  const household = snapshot.household as Row;
+  const balance = household.reserveBalanceCents ?? null;
+  const balanceAsOf = household.reserveBalanceAsOf ?? null;
+  if ((balance === null) !== (balanceAsOf === null) ||
+      (balance !== null && (typeof balance !== 'number' || !Number.isSafeInteger(balance) || balance < 0)) ||
+      (balanceAsOf !== null && !isDate(balanceAsOf))) {
+    invalid('household contains an invalid reserve balance.');
+  }
+  const inflation = household.reserveInflationPercent ?? null;
+  if (inflation !== null && (typeof inflation !== 'number' || !Number.isFinite(inflation) || inflation < 0 || inflation > 100)) {
+    invalid('household contains an invalid reserve inflation rate.');
+  }
+  snapshot.household = {
+    ...household,
+    reserveBalanceCents: balance,
+    reserveBalanceAsOf: balanceAsOf,
+    reserveInflationPercent: inflation,
+  };
+
   const assetsById = new Map((upgraded.assets ?? []).map((a) => [a.id, a]));
   const cents = (v: unknown, min = 0) =>
     typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
@@ -337,5 +378,5 @@ export function parseSnapshot(input: unknown): HouseholdSnapshot {
     }
   }
 
-  return { ...snapshot, ...upgraded, version: 4 } as unknown as HouseholdSnapshot;
+  return { ...snapshot, ...upgraded, version: 5 } as unknown as HouseholdSnapshot;
 }

@@ -17,6 +17,7 @@ All data stays in your browser's local IndexedDB storage. Homebase makes **zero 
 - **Stuff**:
   - **Inventory**: Location, quantity on hand, reorder threshold, preferred store, recurring-purchase cadence, and one-tap "To grocery list".
   - **Capitalized Assets**: Purchase date, cost, useful life, salvage value, straight-line depreciation schedule, current book value, warranty tracking, and linked upkeep tasks.
+- **Insights**: Plain-language questions about the household. The maintenance reserve answer is a reserve study of capitalized assets: age against useful life, book value, inflated or entered replacement cost, the fully funded reserve, an optional recorded reserve balance with funded percent and shortfall, a straight-line monthly set-aside, a 10-year replacement timeline, and CSV export. Assets can set a replacement cost or be excluded, and the inflation rate and reserve balance are edited on the answer.
 - **Settings**: Household name, members, Light/Dark/System theme, optional demo household loader, JSON backup export/import, and reset.
 
 ## Architecture & Future Supabase Hosting
@@ -58,7 +59,7 @@ npm run build
 
 - Payments migrated from v1 have no recorded due date; the calendar shows them on their recorded payment date. Paid calendar entries otherwise remain on their due date.
 - Undo covers only the most recent deletion, completion, payment, or clearing of checked groceries.
-- Version-4 JSON backups cannot be imported by previous app versions.
+- Version-5 JSON backups cannot be imported by previous app versions.
 
 ### Deferred backlog
 

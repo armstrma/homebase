@@ -77,6 +77,8 @@ export const StuffView: React.FC = () => {
   const [assetSerial, setAssetSerial] = useState('');
   const [assetLocation, setAssetLocation] = useState('');
   const [assetNotes, setAssetNotes] = useState('');
+  const [assetReplacement, setAssetReplacement] = useState('');
+  const [assetExcludeReserve, setAssetExcludeReserve] = useState(false);
 
   const today = todayIso();
 
@@ -191,6 +193,8 @@ export const StuffView: React.FC = () => {
     setAssetSerial('');
     setAssetLocation('');
     setAssetNotes('');
+    setAssetReplacement('');
+    setAssetExcludeReserve(false);
     setAssetModalOpen(true);
   };
 
@@ -210,15 +214,17 @@ export const StuffView: React.FC = () => {
     setAssetSerial(asset.serialNumber);
     setAssetLocation(asset.location);
     setAssetNotes(asset.notes);
+    setAssetReplacement(typeof asset.replacementCostCents === 'number' ? (asset.replacementCostCents / 100).toFixed(2) : '');
+    setAssetExcludeReserve(Boolean(asset.excludeFromReserve));
     setAssetModalOpen(true);
   };
 
   const handleSaveAsset = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!assetName.trim()) return;
-    const amounts = [assetCost, assetAdditionalCost, assetSalvage];
+    const amounts = [assetCost, assetAdditionalCost, assetSalvage, assetReplacement];
     if (amounts.some((value) => value.trim() !== '' && (!Number.isFinite(Number(value)) || Number(value) < 0))) {
-      setAssetError('Enter zero or a positive amount for each cost and the salvage value.');
+      setAssetError('Enter zero or a positive amount for each cost, the salvage value, and the replacement cost.');
       return;
     }
     const serviceDate = assetServiceDate || assetPurchaseDate;
@@ -242,6 +248,8 @@ export const StuffView: React.FC = () => {
         serialNumber: assetSerial.trim(),
         location: assetLocation.trim(),
         notes: assetNotes.trim(),
+        replacementCostCents: assetReplacement.trim() === '' ? null : parseDollarsToCents(assetReplacement),
+        excludeFromReserve: assetExcludeReserve,
       });
       setExpandedAssetId(saved.id);
     } catch {
@@ -822,6 +830,34 @@ export const StuffView: React.FC = () => {
                 value={assetSerial}
                 onChange={(e) => setAssetSerial(e.target.value)}
               />
+            </div>
+          </div>
+          <div className="form-grid form-grid-2">
+            <div className="field">
+              <label htmlFor="as-replacement">Replacement cost (optional)</label>
+              <input
+                id="as-replacement"
+                type="number"
+                step="0.01"
+                min="0"
+                className="input num"
+                value={assetReplacement}
+                onChange={(e) => setAssetReplacement(e.target.value)}
+                aria-describedby="as-replacement-help"
+              />
+              <span id="as-replacement-help" className="muted text-sm">Leave blank to estimate from inflation</span>
+            </div>
+            <div className="field reserve-exclude">
+              <label className="checkbox-row" htmlFor="as-exclude-reserve">
+                <input
+                  id="as-exclude-reserve"
+                  type="checkbox"
+                  className="checkbox-input"
+                  checked={assetExcludeReserve}
+                  onChange={(e) => setAssetExcludeReserve(e.target.checked)}
+                />
+                Exclude from maintenance reserve
+              </label>
             </div>
           </div>
           {assetError && <p className="form-error" role="alert">{assetError}</p>}

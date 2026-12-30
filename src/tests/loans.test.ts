@@ -275,7 +275,7 @@ describe('loan migrations and asset references', () => {
       delete bill.assetId;
     }
     const result = parseSnapshot(raw);
-    expect(result.version).toBe(4);
+    expect(result.version).toBe(5);
     expect(result.bills).toHaveLength(demo.bills.length);
     for (const bill of result.bills) {
       expect(bill).toMatchObject({ type: 'regular', loan: null, assetId: null });
@@ -283,7 +283,7 @@ describe('loan migrations and asset references', () => {
     const memory = memoryStorage();
     memory.storage.setItem('homebase_fallback_v1', JSON.stringify(fallbackData(raw)));
     const exported = await new IndexedDbDataStore().exportSnapshot();
-    expect(exported.version).toBe(4);
+    expect(exported.version).toBe(5);
     expect(exported.bills.every((b) => b.type === 'regular' && b.loan === null)).toBe(true);
   });
 

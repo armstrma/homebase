@@ -101,6 +101,14 @@ export const IconSunMoon: React.FC<IconProps> = ({ size = 16 }) => (
 );
 
 const navIcons: Record<NavSection | 'more', React.FC<IconProps>> = {
+  insights: ({ size = 20 }) => (
+    <svg {...base(size)}>
+      <path d="M4 20h16" />
+      <path d="M7 16v-5" />
+      <path d="M12 16V6" />
+      <path d="M17 16v-8" />
+    </svg>
+  ),
   today: IconHome,
   calendar: IconCalendar,
   lists: IconList,

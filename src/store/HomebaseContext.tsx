@@ -67,6 +67,9 @@ type SaveData<K extends EntityName> =
 interface HomebaseContextValue extends HomebaseState {
   setTheme: (mode: ThemeMode) => Promise<void>;
   updateHouseholdName: (name: string) => Promise<void>;
+  updateHouseholdReserve: (
+    patch: Partial<Pick<Household, 'reserveBalanceCents' | 'reserveBalanceAsOf' | 'reserveInflationPercent'>>
+  ) => Promise<void>;
   saveRecord: <K extends EntityName>(
     entity: K,
     data: Omit<EntityMap[K], 'id' | 'householdId' | 'createdAt' | 'updatedAt' | 'deletedAt'> & { id?: string }
@@ -266,6 +269,12 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
 
   const updateHouseholdName = useCallback(async (name: string) => {
     await store.updateHousehold({ name: name.trim() || 'My Household' });
+  }, [store]);
+
+  const updateHouseholdReserve = useCallback(async (
+    patch: Partial<Pick<Household, 'reserveBalanceCents' | 'reserveBalanceAsOf' | 'reserveInflationPercent'>>
+  ) => {
+    await store.updateHousehold(patch);
   }, [store]);
 
   const saveRecord = useCallback(async <K extends EntityName>(
@@ -566,6 +575,7 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
         ...state,
         setTheme,
         updateHouseholdName,
+        updateHouseholdReserve,
         saveRecord,
         updateBill,
         saveChore,

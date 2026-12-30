@@ -14,6 +14,7 @@ import { ChoresView } from './views/ChoresView';
 import { BillsView } from './views/BillsView';
 import { StuffView } from './views/StuffView';
 import { SettingsView } from './views/SettingsView';
+import { InsightsView } from './views/InsightsView';
 
 const NAV_ITEMS: { id: NavSection; label: string }[] = [
   { id: 'today', label: 'Today' },
@@ -25,7 +26,7 @@ const NAV_ITEMS: { id: NavSection; label: string }[] = [
   { id: 'stuff', label: 'Stuff' },
 ];
 
-const MORE_SECTIONS: NavSection[] = ['chores', 'bills', 'stuff', 'settings'];
+const MORE_SECTIONS: NavSection[] = ['chores', 'bills', 'stuff', 'insights', 'settings'];
 
 export const App: React.FC = () => {
   const { shortage, loading, household, clearAllData, deletion, undoDeletion, dismissDeletion, storageError, dismissStorageError } = useHomebase();
@@ -88,6 +89,8 @@ export const App: React.FC = () => {
         return <BillsView />;
       case 'stuff':
         return <StuffView />;
+      case 'insights':
+        return <InsightsView />;
       case 'settings':
         return <SettingsView />;
     }
@@ -119,6 +122,14 @@ export const App: React.FC = () => {
         <div className="sidebar-footer">
           <button
             type="button"
+            className={`sidebar-btn ${section === 'insights' ? 'active' : ''}`}
+            onClick={() => setSection('insights')}
+          >
+            <NavIcon section="insights" />
+            <span>Insights</span>
+          </button>
+          <button
+            type="button"
             className={`sidebar-btn ${section === 'settings' ? 'active' : ''}`}
             onClick={() => setSection('settings')}
           >
@@ -147,7 +158,7 @@ export const App: React.FC = () => {
       {isMoreActive && section !== 'settings' && (
         <div className="mobile-subnav" aria-label="More sections">
           {(['chores', 'bills', 'stuff'] as NavSection[]).map((id) => {
-            const label = id.charAt(0).toUpperCase() + id.slice(1);
+            const label = NAV_ITEMS.find((n) => n.id === id)!.label;
             return (
               <button
                 key={id}
@@ -210,13 +221,10 @@ export const App: React.FC = () => {
 
       <Modal open={moreOpen} title="More sections" onClose={() => setMoreOpen(false)}>
         <div className="list more-list">
-          {(['chores', 'bills', 'stuff', 'settings'] as NavSection[]).map((id) => {
-            const item =
-              NAV_ITEMS.find((n) => n.id === id) ?? {
-                id: 'settings' as NavSection,
-                label: 'Settings',
-
-              };
+          {(['chores', 'bills', 'stuff', 'insights', 'settings'] as NavSection[]).map((id) => {
+            const item = NAV_ITEMS.find((n) => n.id === id) ?? (id === 'insights'
+                ? { id, label: 'Insights' }
+                : { id: 'settings' as NavSection, label: 'Settings' });
             return (
               <button
                 key={id}
