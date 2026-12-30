@@ -8,6 +8,7 @@
 4. Keep `sequence` and the `previous*` undo columns on `completions` and `bill_payments` as plain columns.
 5. Keep one-time bill settlement derived from bill payments; do not add a settlement column.
 6. Implement `SupabaseDataStore` against the existing `DataStore` interface, including `transact` and `subscribe`, so the views do not need to change.
+   - `SupabaseDataStore` must reject on failed writes and never resolve partially, because the UI relies on the rejection to report the error and keep the form open.
 
 Homebase v1 runs completely offline in the browser using `IndexedDbDataStore`. Every entity and persistence call is already structured behind the async `DataStore` interface (`src/store/dataStore.ts`) so a `SupabaseDataStore` adapter can be plugged in with no component rewrites:
 

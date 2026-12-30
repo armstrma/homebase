@@ -94,6 +94,20 @@ interface HomebaseContextValue extends HomebaseState {
   clearAllData: () => Promise<void>;
 }
 
+const SAVE_LABELS: Record<EntityName, string> = {
+  members: 'member',
+  calendarEvents: 'event',
+  groceryItems: 'grocery item',
+  upkeepTasks: 'upkeep task',
+  chores: 'chore',
+  bills: 'bill',
+  inventoryItems: 'inventory item',
+  assets: 'asset',
+  completions: 'completion',
+  billPayments: 'bill payment',
+  choreAssignees: 'chore assignment',
+};
+
 const HomebaseContext = createContext<HomebaseContextValue | null>(null);
 
 type UndoState =
@@ -258,51 +272,71 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
     entity: K,
     data: SaveData<K>
   ): Promise<EntityMap[K]> => {
-    const household = state.household ?? (await store.getHousehold());
-    if (entity === 'upkeepTasks') {
-      return store.transact(['upkeepTasks', 'inventoryItems'], (tx) => {
-        const input = data as unknown as SaveData<'upkeepTasks'>;
-        const existing = input.id ? tx.get('upkeepTasks', input.id) : null;
-        const record = validateSupplyLink(tx, (
-          existing ? { ...existing, ...input, deletedAt: null } : { ...input, ...createBaseRecord(household.id) }
-        ) as UpkeepTask);
-        tx.put('upkeepTasks', record);
-        return record as unknown as EntityMap[K];
-      });
-    }
-    if (data.id) {
-      const existing = await store.get(entity, data.id);
-      if (existing) {
-        const merged = { ...existing, ...data, deletedAt: null } as EntityMap[K];
-        if (entity === 'inventoryItems') {
-          const current = existing as unknown as InventoryItem;
-          const next = merged as unknown as InventoryItem;
-          if (current.restockCycle) next.restockCycle = current.restockCycle;
-        }
-        return store.upsert(entity, merged);
+    try {
+      const household = state.household ?? (await store.getHousehold());
+      if (entity === 'upkeepTasks') {
+        return await store.transact(['upkeepTasks', 'inventoryItems'], (tx) => {
+          const input = data as unknown as SaveData<'upkeepTasks'>;
+          const existing = input.id ? tx.get('upkeepTasks', input.id) : null;
+          const record = validateSupplyLink(tx, (
+            existing ? { ...existing, ...input, deletedAt: null } : { ...input, ...createBaseRecord(household.id) }
+          ) as UpkeepTask);
+          tx.put('upkeepTasks', record);
+          return record as unknown as EntityMap[K];
+        });
       }
+      if (data.id) {
+        const existing = await store.get(entity, data.id);
+        if (existing) {
+          const merged = { ...existing, ...data, deletedAt: null } as EntityMap[K];
+          if (entity === 'inventoryItems') {
+            const current = existing as unknown as InventoryItem;
+            const next = merged as unknown as InventoryItem;
+            if (current.restockCycle) next.restockCycle = current.restockCycle;
+          }
+          return await store.upsert(entity, merged);
+        }
+      }
+      const base = createBaseRecord(household.id);
+      const created = { ...data, ...base } as EntityMap[K];
+      return await store.upsert(entity, created);
+    } catch (error) {
+      setStorageError('Could not save the ' + SAVE_LABELS[entity] + '. Your changes are still in the form. Try again.');
+      throw error;
     }
-    const base = createBaseRecord(household.id);
-    const created = { ...data, ...base } as EntityMap[K];
-    return store.upsert(entity, created);
   }, [state.household, store]);
 
   const saveChore = useCallback(async (data: SaveData<'chores'>, assigneeIds: string[]): Promise<Chore> => {
-    const household = state.household ?? (await store.getHousehold());
-    return store.transact(['chores', 'choreAssignees', 'inventoryItems'], (tx) => {
-      const existing = data.id ? tx.get('chores', data.id) : null;
-      const chore = validateSupplyLink(tx, (
-        existing ? { ...existing, ...data, deletedAt: null } : { ...data, ...createBaseRecord(household.id) }
-      ) as Chore);
-      tx.put('chores', chore);
-      writeAssignees(tx, chore, assigneeIds);
-      return chore;
-    });
+    try {
+      const household = state.household ?? (await store.getHousehold());
+      return await store.transact(['chores', 'choreAssignees', 'inventoryItems'], (tx) => {
+        const existing = data.id ? tx.get('chores', data.id) : null;
+        const chore = validateSupplyLink(tx, (
+          existing ? { ...existing, ...data, deletedAt: null } : { ...data, ...createBaseRecord(household.id) }
+        ) as Chore);
+        tx.put('chores', chore);
+        writeAssignees(tx, chore, assigneeIds);
+        return chore;
+      });
+    } catch (error) {
+      setStorageError('Could not save the chore. Your changes are still in the form. Try again.');
+      throw error;
+    }
   }, [state.household, store]);
 
   const updateBill = useCallback(
-    (id: string, data: BillChanges): Promise<Bill> =>
-      store.transact(['bills', 'billPayments'], (tx) => editBill(tx, id, data)),
+    async (id: string, data: BillChanges): Promise<Bill> => {
+      try {
+        return await store.transact(['bills', 'billPayments'], (tx) => editBill(tx, id, data));
+      } catch (error) {
+        setStorageError(
+          error instanceof Error && error.message === 'The bill was deleted.'
+            ? 'Could not save the bill because it was deleted. Your changes are still in the form.'
+            : 'Could not save the bill. Your changes are still in the form. Try again.'
+        );
+        throw error;
+      }
+    },
     [store]
   );
 

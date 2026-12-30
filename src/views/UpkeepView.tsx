@@ -68,34 +68,42 @@ export const UpkeepView: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    await saveRecord('upkeepTasks', {
-      id: editing?.id,
-      title: title.trim(),
-      category,
-      intervalValue: Math.max(1, Number(intervalValue) || 1),
-      intervalUnit,
-      lastDoneAt: editing?.lastDoneAt ?? null,
-      nextDueAt,
-      assetId: assetId || null,
-      notes: notes.trim(),
-      ...fromSupplyDraft(supply),
-    });
+    try {
+      await saveRecord('upkeepTasks', {
+        id: editing?.id,
+        title: title.trim(),
+        category,
+        intervalValue: Math.max(1, Number(intervalValue) || 1),
+        intervalUnit,
+        lastDoneAt: editing?.lastDoneAt ?? null,
+        nextDueAt,
+        assetId: assetId || null,
+        notes: notes.trim(),
+        ...fromSupplyDraft(supply),
+      });
+    } catch {
+      return;
+    }
     setModalOpen(false);
   };
 
   const handleAddTemplate = async (tpl: UpkeepTemplate) => {
-    await saveRecord('upkeepTasks', {
-      title: tpl.title,
-      category: tpl.category,
-      intervalValue: tpl.intervalValue,
-      intervalUnit: tpl.intervalUnit,
-      lastDoneAt: null,
-      nextDueAt: addInterval(todayIso(), tpl.intervalValue, tpl.intervalUnit),
-      assetId: null,
-      notes: tpl.notes,
-      supplyInventoryItemId: null,
-      supplyQuantity: null,
-    });
+    try {
+      await saveRecord('upkeepTasks', {
+        title: tpl.title,
+        category: tpl.category,
+        intervalValue: tpl.intervalValue,
+        intervalUnit: tpl.intervalUnit,
+        lastDoneAt: null,
+        nextDueAt: addInterval(todayIso(), tpl.intervalValue, tpl.intervalUnit),
+        assetId: null,
+        notes: tpl.notes,
+        supplyInventoryItemId: null,
+        supplyQuantity: null,
+      });
+    } catch {
+      return;
+    }
   };
 
   const handleMarkDone = async (e: React.FormEvent) => {
@@ -394,9 +402,6 @@ export const UpkeepView: React.FC = () => {
         title="Maintenance starter library"
         onClose={() => setLibraryOpen(false)}
       >
-        <p className="muted" style={{ marginTop: 0 }}>
-          Pick the routines that apply to your home. Each added task can be customized afterward.
-        </p>
         <div className="list">
           {UPKEEP_TEMPLATES.map((tpl) => {
             const added = isTemplateAdded(tpl.title);

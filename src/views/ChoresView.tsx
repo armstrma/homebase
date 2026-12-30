@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useHomebase } from '../store/HomebaseContext';
 import { useFocusedRecord, useNavigation } from '../lib/navigation';
 import type { Chore, ChoreRecurrence } from '../types/models';
-import { formatRelativeDue, formatShortDate, todayIso } from '../lib/dates';
+import { formatRelativeDue, formatCompactDate, formatShortDate, todayIso } from '../lib/dates';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
 import { SupplyFields, SupplyStatus, fromSupplyDraft, toSupplyDraft } from '../components/SupplyFields';
@@ -60,18 +60,22 @@ export const ChoresView: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    await saveChore({
-      id: editing?.id,
-      title: title.trim(),
-      recurrence,
-      nextDueAt,
-      currentAssigneeIndex: editing
-        ? Math.min(editing.currentAssigneeIndex, Math.max(0, assigneeIds.length - 1))
-        : 0,
-      lastCompletedAt: editing?.lastCompletedAt ?? null,
-      notes: notes.trim(),
-      ...fromSupplyDraft(supply),
-    }, assigneeIds);
+    try {
+      await saveChore({
+        id: editing?.id,
+        title: title.trim(),
+        recurrence,
+        nextDueAt,
+        currentAssigneeIndex: editing
+          ? Math.min(editing.currentAssigneeIndex, Math.max(0, assigneeIds.length - 1))
+          : 0,
+        lastCompletedAt: editing?.lastCompletedAt ?? null,
+        notes: notes.trim(),
+        ...fromSupplyDraft(supply),
+      }, assigneeIds);
+    } catch {
+      return;
+    }
     setModalOpen(false);
   };
 
@@ -122,15 +126,15 @@ export const ChoresView: React.FC = () => {
                       {currentMember ? (
                         <>
                           <span className="member-dot" style={{ background: currentMember.color }} />
-                          Up next: {currentMember.name}
+                          {currentMember.name} is next
                         </>
                       ) : (
-                        'Unassigned'
+                        'No one assigned'
                       )}
                     </span>
                     <span>{formatChoreCadence(chore.recurrence)}</span>
                     <span className={`num status-${due.status}`}>{due.label}</span>
-                    {chore.lastCompletedAt && <span>Last: {formatShortDate(chore.lastCompletedAt)}</span>}
+                    {chore.lastCompletedAt && <span>Last done {formatCompactDate(chore.lastCompletedAt)}</span>}
                     <SupplyStatus routine={chore} />
                   </div>
                 </div>
@@ -197,7 +201,7 @@ export const ChoresView: React.FC = () => {
             </div>
           </div>
           <div className="field">
-            <label>Assignees (rotates automatically when more than one is selected)</label>
+            <label>Assignees</label>
             {members.length === 0 ? (
               <p className="muted text-sm" style={{ margin: 0 }}>
                 Add household members in Settings to assign chores.

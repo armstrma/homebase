@@ -149,20 +149,24 @@ export const StuffView: React.FC = () => {
     const cadence = invCadence.trim() ? Math.max(1, Number(invCadence)) : null;
     const lastPurchased = editingInv?.lastPurchasedAt ?? today;
     const nextRestock = cadence ? addDays(lastPurchased, cadence) : null;
-    await saveRecord('inventoryItems', {
-      id: editingInv?.id,
-      name: invName.trim(),
-      location: invLocation.trim(),
-      quantity: Math.max(0, Number(invQty) || 0),
-      unit: invUnit.trim(),
-      reorderThreshold: Math.max(0, Number(invThreshold) || 0),
-      preferredStore: invStore,
-      cadenceDays: cadence,
-      reorderQuantity: Number(invReorderQty) > 0 ? Number(invReorderQty) : null,
-      lastPurchasedAt: editingInv?.lastPurchasedAt ?? null,
-      nextRestockAt: nextRestock,
-      notes: invNotes.trim(),
-    });
+    try {
+      await saveRecord('inventoryItems', {
+        id: editingInv?.id,
+        name: invName.trim(),
+        location: invLocation.trim(),
+        quantity: Math.max(0, Number(invQty) || 0),
+        unit: invUnit.trim(),
+        reorderThreshold: Math.max(0, Number(invThreshold) || 0),
+        preferredStore: invStore,
+        cadenceDays: cadence,
+        reorderQuantity: Number(invReorderQty) > 0 ? Number(invReorderQty) : null,
+        lastPurchasedAt: editingInv?.lastPurchasedAt ?? null,
+        nextRestockAt: nextRestock,
+        notes: invNotes.trim(),
+      });
+    } catch {
+      return;
+    }
     setInvModalOpen(false);
   };
 
@@ -221,23 +225,27 @@ export const StuffView: React.FC = () => {
       setAssetError('The disposal date must be on or after the placed-in-service date.');
       return;
     }
-    const saved = await saveRecord('assets', {
-      id: editingAsset?.id,
-      name: assetName.trim(),
-      category: assetCategory,
-      purchaseDate: assetPurchaseDate,
-      placedInServiceDate: serviceDate,
-      costCents: parseDollarsToCents(assetCost),
-      additionalCostCents: parseDollarsToCents(assetAdditionalCost),
-      disposedDate: assetDisposedDate || null,
-      usefulLifeYears: Math.max(1, Number(assetLife) || 1),
-      salvageValueCents: parseDollarsToCents(assetSalvage),
-      warrantyExpiresAt: assetWarranty || null,
-      serialNumber: assetSerial.trim(),
-      location: assetLocation.trim(),
-      notes: assetNotes.trim(),
-    });
-    setExpandedAssetId(saved.id);
+    try {
+      const saved = await saveRecord('assets', {
+        id: editingAsset?.id,
+        name: assetName.trim(),
+        category: assetCategory,
+        purchaseDate: assetPurchaseDate,
+        placedInServiceDate: serviceDate,
+        costCents: parseDollarsToCents(assetCost),
+        additionalCostCents: parseDollarsToCents(assetAdditionalCost),
+        disposedDate: assetDisposedDate || null,
+        usefulLifeYears: Math.max(1, Number(assetLife) || 1),
+        salvageValueCents: parseDollarsToCents(assetSalvage),
+        warrantyExpiresAt: assetWarranty || null,
+        serialNumber: assetSerial.trim(),
+        location: assetLocation.trim(),
+        notes: assetNotes.trim(),
+      });
+      setExpandedAssetId(saved.id);
+    } catch {
+      return;
+    }
     setAssetModalOpen(false);
   };
 
@@ -606,21 +614,17 @@ export const StuffView: React.FC = () => {
             </div>
           </div>
           <div className="field">
-            <label htmlFor="inv-reorder">Reorder quantity (optional)</label>
+            <label htmlFor="inv-reorder">Minimum reorder quantity (optional)</label>
             <input
               id="inv-reorder"
               type="number"
               min={0}
               step="any"
               className="input num"
-              aria-describedby="inv-reorder-help"
               value={invReorderQty}
               onChange={(e) => setInvReorderQty(e.target.value)}
               placeholder="1"
             />
-            <span id="inv-reorder-help" className="field-help">
-              The grocery list uses this amount, or more if needed to bring stock above the reorder threshold.
-            </span>
           </div>
           <div className="field">
             <label htmlFor="inv-notes">Notes</label>

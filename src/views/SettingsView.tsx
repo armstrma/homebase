@@ -38,11 +38,15 @@ export const SettingsView: React.FC = () => {
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!memberName.trim()) return;
-    await saveRecord('members', {
-      name: memberName.trim(),
-      role: memberRole,
-      color: MEMBER_COLORS[members.length % MEMBER_COLORS.length],
-    });
+    try {
+      await saveRecord('members', {
+        name: memberName.trim(),
+        role: memberRole,
+        color: MEMBER_COLORS[members.length % MEMBER_COLORS.length],
+      });
+    } catch {
+      return;
+    }
     setMemberName('');
   };
 

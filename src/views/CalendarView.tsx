@@ -147,16 +147,20 @@ export const CalendarView: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    await saveRecord('calendarEvents', {
-      id: editing?.id,
-      title: title.trim(),
-      date,
-      allDay,
-      startTime: allDay ? null : startTime,
-      endTime: allDay ? null : endTime || null,
-      memberId: memberId || null,
-      notes: notes.trim(),
-    });
+    try {
+      await saveRecord('calendarEvents', {
+        id: editing?.id,
+        title: title.trim(),
+        date,
+        allDay,
+        startTime: allDay ? null : startTime,
+        endTime: allDay ? null : endTime || null,
+        memberId: memberId || null,
+        notes: notes.trim(),
+      });
+    } catch {
+      return;
+    }
     setModalOpen(false);
   };
 
@@ -526,30 +530,30 @@ export const CalendarView: React.FC = () => {
             />
             <span>All-day event</span>
           </label>
-          {!allDay && (
-            <div className="form-grid form-grid-2">
-              <div className="field">
-                <label htmlFor="ev-start">Start time</label>
-                <input
-                  id="ev-start"
-                  type="time"
-                  className="input"
-                  value={startTime}
-                  onChange={(e) => setStartTime(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="ev-end">End time</label>
-                <input
-                  id="ev-end"
-                  type="time"
-                  className="input"
-                  value={endTime}
-                  onChange={(e) => setEndTime(e.target.value)}
-                />
-              </div>
+          <div className="form-grid form-grid-2">
+            <div className="field">
+              <label htmlFor="ev-start">Start time</label>
+              <input
+                id="ev-start"
+                type="time"
+                className="input"
+                disabled={allDay}
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+              />
             </div>
-          )}
+            <div className="field">
+              <label htmlFor="ev-end">End time</label>
+              <input
+                id="ev-end"
+                type="time"
+                className="input"
+                disabled={allDay}
+                value={endTime}
+                onChange={(e) => setEndTime(e.target.value)}
+              />
+            </div>
+          </div>
           <div className="field">
             <label htmlFor="ev-notes">Notes</label>
             <textarea

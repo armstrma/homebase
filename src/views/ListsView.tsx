@@ -32,14 +32,18 @@ export const ListsView: React.FC = () => {
   const handleQuickAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    await saveRecord('groceryItems', {
-      name: name.trim(),
-      quantity: quantity.trim(),
-      store,
-      checked: false,
-      inventoryItemId: null,
-      notes: '',
-    });
+    try {
+      await saveRecord('groceryItems', {
+        name: name.trim(),
+        quantity: quantity.trim(),
+        store,
+        checked: false,
+        inventoryItemId: null,
+        notes: '',
+      });
+    } catch {
+      return;
+    }
     setName('');
     setQuantity('');
   };

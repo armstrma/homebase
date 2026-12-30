@@ -104,8 +104,12 @@ export const BillsView: React.FC = () => {
       category,
       notes: notes.trim(),
     };
-    if (editing) await updateBill(editing.id, data);
-    else await saveRecord('bills', data);
+    try {
+      if (editing) await updateBill(editing.id, data);
+      else await saveRecord('bills', data);
+    } catch {
+      return;
+    }
     setModalOpen(false);
   };
 

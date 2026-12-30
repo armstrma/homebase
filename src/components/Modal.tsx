@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { IconClose } from './Icons';
+import { useHomebase } from '../store/HomebaseContext';
 
 interface ModalProps {
   open: boolean;
@@ -14,6 +15,7 @@ const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export const Modal: React.FC<ModalProps> = ({ open, title, onClose, children }) => {
+  const { storageError, dismissStorageError } = useHomebase();
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -95,6 +97,14 @@ export const Modal: React.FC<ModalProps> = ({ open, title, onClose, children }) 
             <IconClose />
           </button>
         </div>
+        {storageError?.startsWith('Could not save the ') && (
+          <div className="error-banner" role="alert">
+            <span>{storageError}</span>
+            <button type="button" className="btn btn-sm" onClick={dismissStorageError}>
+              Dismiss
+            </button>
+          </div>
+        )}
         {children}
       </div>
     </div>
