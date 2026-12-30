@@ -30,6 +30,12 @@ npm install
 npm run dev
 ```
 
+Run unit tests:
+
+```bash
+npm test
+```
+
 Build for production:
 
 ```bash

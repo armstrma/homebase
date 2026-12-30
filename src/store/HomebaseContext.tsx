@@ -32,6 +32,7 @@ import { createBaseRecord, defaultDataStore, type DataStore } from './dataStore'
 import {
   RESTOCK_ENTITIES,
   addInventoryLine,
+  clearCheckedGroceryLines,
   deleteWithHistory,
   deletionEntities,
   reconcileRestocks,
@@ -341,13 +342,16 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
   }, [store]);
 
   const clearCheckedGroceries = useCallback(async () => {
-    const now = new Date().toISOString();
     try {
-      await store.transact(['groceryItems'], (tx) => {
-        for (const g of tx.list('groceryItems')) {
-          if (g.checked) tx.put('groceryItems', { ...g, deletedAt: now });
-        }
-      });
+      const deletion = await store.transact(['groceryItems'], clearCheckedGroceryLines);
+      if (deletion) {
+        const count = deletion.records.length;
+        setUndoState({
+          type: 'deletion',
+          deletion,
+          label: 'Cleared ' + count + (count === 1 ? ' item.' : ' items.'),
+        });
+      }
     } catch {
       setStorageError('Could not clear checked grocery items. Try again.');
     }

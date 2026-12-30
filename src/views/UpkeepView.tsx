@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useHomebase } from '../store/HomebaseContext';
 import { useFocusedRecord, useNavigation } from '../lib/navigation';
 import { UPKEEP_CATEGORIES, type IntervalUnit, type UpkeepTask } from '../types/models';
-import { addInterval, formatRelativeDue, formatShortDate, todayIso } from '../lib/dates';
+import { addInterval, formatRelativeDue, formatShortDate, todayIso, formatInterval } from '../lib/dates';
 import { isDisposed } from '../lib/calendar';
 import { UPKEEP_TEMPLATES, type UpkeepTemplate } from '../lib/templates';
 import { Modal } from '../components/Modal';
@@ -152,7 +152,7 @@ export const UpkeepView: React.FC = () => {
                     <div className="list-row-meta">
                       <span>{task.category}</span>
                       <span className="num">
-                        Every {task.intervalValue} {task.intervalValue === 1 ? task.intervalUnit.slice(0, -1) : task.intervalUnit}
+                        {formatInterval(task.intervalValue, task.intervalUnit)}
                       </span>
                       {disposed
                         ? <span>Asset disposed</span>
@@ -407,7 +407,7 @@ export const UpkeepView: React.FC = () => {
                   <div className="list-row-meta">
                     <span>{tpl.category}</span>
                     <span className="num">
-                      Every {tpl.intervalValue} {tpl.intervalValue === 1 ? tpl.intervalUnit.slice(0, -1) : tpl.intervalUnit}
+                      {formatInterval(tpl.intervalValue, tpl.intervalUnit)}
                     </span>
                     {tpl.suggestedSupply && <span>Suggested supply: {tpl.suggestedSupply}</span>}
                   </div>

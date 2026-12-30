@@ -17,12 +17,17 @@ import {
   formatShortDate,
   formatWholeCurrency,
   parseDollarsToCents,
+  parseIsoDate,
   todayIso,
  formatCadence } from '../lib/dates';
-import { computeDepreciation, depreciationCsv } from '../lib/depreciation';
+import { computeDepreciation, depreciationCsv, depreciationYearLabel } from '../lib/depreciation';
 import { triggerDownload } from '../lib/ics';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
+
+function formatPurchaseMonth(iso: string): string {
+  return parseIsoDate(iso).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+}
 
 export const StuffView: React.FC = () => {
   const {
@@ -98,10 +103,8 @@ export const StuffView: React.FC = () => {
       (acc, r) => ({
         costCents: acc.costCents + r.dep.basisCents,
         bookValueCents: acc.bookValueCents + r.dep.currentBookValueCents,
-        accumulatedCents: acc.accumulatedCents + r.dep.accumulatedDepreciationCents,
-        annualCents: acc.annualCents + (r.dep.fullyDepreciated ? 0 : r.dep.annualDepreciationCents),
       }),
-      { costCents: 0, bookValueCents: 0, accumulatedCents: 0, annualCents: 0 }
+      { costCents: 0, bookValueCents: 0 }
     );
 
     return { rows, totals };
@@ -358,27 +361,6 @@ export const StuffView: React.FC = () => {
         )
       ) : (
         <>
-          {assetLedger.rows.length > 0 && (
-            <div className="summary-strip">
-              <div className="summary-cell">
-                <span className="summary-label">Original cost</span>
-                <span className="summary-value num">{formatWholeCurrency(assetLedger.totals.costCents)}</span>
-              </div>
-              <div className="summary-cell">
-                <span className="summary-label">Current book value</span>
-                <span className="summary-value num">{formatWholeCurrency(assetLedger.totals.bookValueCents)}</span>
-              </div>
-              <div className="summary-cell">
-                <span className="summary-label">Accumulated depr.</span>
-                <span className="summary-value num">{formatWholeCurrency(assetLedger.totals.accumulatedCents)}</span>
-              </div>
-              <div className="summary-cell">
-                <span className="summary-label">Annual depr.</span>
-                <span className="summary-value num">{formatWholeCurrency(assetLedger.totals.annualCents)}/yr</span>
-              </div>
-            </div>
-          )}
-
           {assetLedger.rows.length === 0 ? (
             <EmptyState
               message="No assets logged."
@@ -402,13 +384,12 @@ export const StuffView: React.FC = () => {
                         <div className="list-row-title">{asset.name}</div>
                         <div className="list-row-meta">
                           <span>{asset.category}</span>
-                          <span className="num">Bought {formatShortDate(asset.purchaseDate)}</span>
-                          <span className="num">Cost {formatCurrency(dep.basisCents)}</span>
+                          <span className="num">Bought {formatPurchaseMonth(asset.purchaseDate)}</span>
+                          <span className="num">Cost {formatWholeCurrency(dep.basisCents)}</span>
                           {asset.disposedDate && <span className="num">{dep.disposed ? 'Disposed' : 'Disposal'} {formatShortDate(asset.disposedDate)}</span>}
-                          <span className="num" style={{ color: 'var(--text)', fontWeight: 600 }}>
-                            Book value {formatCurrency(dep.currentBookValueCents)}
-                          </span>
-                          <span className="num">{dep.disposed ? '' : formatCurrency(dep.annualDepreciationCents) + '/yr '}({dep.percentDepreciated}% depr.)</span>
+                          <span className="num">Book value {formatWholeCurrency(dep.currentBookValueCents)}</span>
+                          {asset.location && <span>{asset.location}</span>}
+                          {asset.serialNumber && <span className="num">Serial {asset.serialNumber}</span>}
                           {asset.warrantyExpiresAt && (
                             <span
                               className={`num ${
@@ -430,9 +411,11 @@ export const StuffView: React.FC = () => {
                         <button
                           type="button"
                           className="btn btn-sm"
+                          aria-expanded={expanded}
+                          aria-controls={expanded ? 'asset-schedule-' + asset.id : undefined}
                           onClick={() => setExpandedAssetId(expanded ? null : asset.id)}
                         >
-                          {expanded ? 'Hide schedule' : 'Schedule'}
+                          {expanded ? 'Hide' : 'Schedule'}
                         </button>
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEditAsset(asset)}>
                           Edit
@@ -441,21 +424,19 @@ export const StuffView: React.FC = () => {
                     </div>
 
                     {expanded && (
-                      <div className="detail-box">
+                      <div className="asset-detail" id={'asset-schedule-' + asset.id}>
                         <div className="list-row-meta" style={{ marginBottom: 10 }}>
                           <span className="num">In service {formatShortDate(asset.placedInServiceDate || asset.purchaseDate)}</span>
                           <span className="num">Useful life {asset.usefulLifeYears} {asset.usefulLifeYears === 1 ? 'year' : 'years'}</span>
                           <span className="num">Salvage {formatCurrency(Math.min(dep.basisCents, Math.max(0, asset.salvageValueCents)))}</span>
                           <span className="num">{formatCurrency(dep.monthlyDepreciationCents)}/mo</span>
-                          {asset.location && <span>{asset.location}</span>}
-                          {asset.serialNumber && <span className="num">Serial {asset.serialNumber}</span>}
                         </div>
                         {asset.notes && <p style={{ margin: '0 0 8px' }}>{asset.notes}</p>}
 
                         <div className="depreciation-heading">
-                          <div>
-                            <div className="section-title">Estimated straight-line depreciation, not a tax calculation</div>
-                            <a className="text-sm" href="https://www.irs.gov/publications/p946" target="_blank" rel="noreferrer">IRS Publication 946</a>
+                          <div className="depreciation-note">
+                            Straight-line estimate. Not tax advice.{' '}
+                            <a href="https://www.irs.gov/publications/p946" target="_blank" rel="noreferrer">IRS Publication 946</a>
                           </div>
                           <button
                             type="button"
@@ -465,12 +446,11 @@ export const StuffView: React.FC = () => {
                             Export CSV
                           </button>
                         </div>
-                        <div className="table-wrap">
+                        <div className="table-wrap depreciation-table">
                           <table className="data-table">
                             <thead>
                               <tr>
                                 <th>Year</th>
-                                <th className="align-right">Months</th>
                                 <th className="align-right">Depreciation</th>
                                 <th className="align-right">Accumulated</th>
                                 <th className="align-right">Ending book value</th>
@@ -479,8 +459,7 @@ export const StuffView: React.FC = () => {
                             <tbody>
                               {dep.schedule.map((row) => (
                                 <tr key={row.yearNumber}>
-                                  <td className="num">{row.calendarYear}</td>
-                                  <td className="num align-right">{row.months}</td>
+                                  <td className="num">{depreciationYearLabel(row, asset.placedInServiceDate || asset.purchaseDate)}</td>
                                   <td className="num align-right">{formatCurrency(row.annualExpenseCents)}</td>
                                   <td className="num align-right">{formatCurrency(row.accumulatedCents)}</td>
                                   <td className="num align-right">{formatCurrency(row.endingBookValueCents)}</td>
@@ -516,6 +495,11 @@ export const StuffView: React.FC = () => {
                 );
               })}
             </div>
+          )}
+          {assetLedger.rows.length > 0 && (
+            <p className="asset-total num">
+              Total book value {formatWholeCurrency(assetLedger.totals.bookValueCents)} of {formatWholeCurrency(assetLedger.totals.costCents)} cost
+            </p>
           )}
         </>
       )}

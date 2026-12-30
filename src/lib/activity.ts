@@ -51,6 +51,12 @@ export function paymentsOf(billId: string, payments: BillPayment[]): BillPayment
       b.sequence - a.sequence);
 }
 
+/** A one-time bill is settled by an active payment for its due date. */
+export function settlementOf(bill: Bill, payments: BillPayment[] = []): BillPayment | undefined {
+  if (bill.recurrence !== 'one-time') return undefined;
+  return payments.find((p) => !p.deletedAt && p.billId === bill.id && p.dueDate === bill.nextDueAt);
+}
+
 export function writeAssignees(
   tx: StoreTransaction,
   chore: Chore,

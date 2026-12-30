@@ -179,10 +179,15 @@ export function formatTimeRange(start: string, end: string | null): string {
   return timeFormat.formatRange(from, to);
 }
 
+export function formatInterval(value: number, unit: IntervalUnit): string {
+  if ((unit === 'days' && value === 365) || (unit === 'months' && value === 12)) return 'Every year';
+  if (value === 1) return 'Every ' + unit.slice(0, -1);
+  return 'Every ' + value + ' ' + unit;
+}
+
 export function formatCadence(days: number): string {
-  if (days > 0 && days % 30 === 0) {
-    const months = days / 30;
-    return 'Every ' + months + (months === 1 ? ' month' : ' months');
-  }
-  return 'Every ' + days + (days === 1 ? ' day' : ' days');
+  if (days > 0 && days % 30 === 0) return formatInterval(days / 30, 'months');
+  if (days > 0 && days % 7 === 0) return formatInterval(days / 7, 'weeks');
+  if (days === 365) return 'Every year';
+  return formatInterval(days, 'days');
 }

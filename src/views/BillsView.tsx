@@ -12,7 +12,7 @@ import {
 } from '../lib/dates';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
-import { paymentsOf } from '../lib/activity';
+import { paymentsOf, settlementOf } from '../lib/activity';
 
 export const BillsView: React.FC = () => {
   const { bills, billPayments, saveRecord, deleteRecord, markBillPaid } = useHomebase();
@@ -39,19 +39,28 @@ export const BillsView: React.FC = () => {
     [bills]
   );
 
+  const activeBills = useMemo(
+    () => sorted.filter((b) => !settlementOf(b, billPayments)),
+    [sorted, billPayments]
+  );
+  const paidBills = useMemo(
+    () => sorted.filter((b) => Boolean(settlementOf(b, billPayments))),
+    [sorted, billPayments]
+  );
+
   const monthlyNormalizedCents = useMemo(
     () =>
-      bills.reduce((sum, b) => {
+      activeBills.reduce((sum, b) => {
         if (b.recurrence === 'monthly') return sum + b.amountCents;
         if (b.recurrence === 'quarterly') return sum + Math.round(b.amountCents / 3);
         if (b.recurrence === 'annual') return sum + Math.round(b.amountCents / 12);
         return sum;
       }, 0),
-    [bills]
+    [activeBills]
   );
 
   const annualRunRateCents = monthlyNormalizedCents * 12;
-  const autopayCount = bills.filter((b) => b.autopay).length;
+  const autopayCount = activeBills.filter((b) => b.autopay).length;
 
   const openNew = () => {
     setEditing(null);
@@ -106,6 +115,96 @@ export const BillsView: React.FC = () => {
 
   useFocusedRecord(['bill'], bills, openEdit);
 
+  const renderBill = (bill: Bill) => {
+    const due = formatRelativeDue(bill.nextDueAt);
+    const settled = settlementOf(bill, billPayments);
+    const expanded = expandedId === bill.id;
+    const payments = paymentsOf(bill.id, billPayments);
+    return (
+      <div className="list-row" key={bill.id} style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+        <div className="split-row" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start' }}>
+          <div className="list-row-main">
+            <div className="list-row-title">{bill.payee}</div>
+            <div className="list-row-meta">
+              <span className="num" style={{ color: 'var(--text)', fontWeight: 600 }}>
+                {formatCurrency(bill.amountCents)}
+              </span>
+              <span>{bill.recurrence === 'one-time' ? 'One-time' : bill.recurrence}</span>
+              {bill.recurrence !== 'one-time' && <span className="num">Day {bill.dueDay}</span>}
+              {settled ? <span className="num">Paid {formatShortDate(settled.paidAt)}</span> : <span className={`num status-${due.status}`}>{due.label}</span>}
+              <span>{bill.autopay ? 'Autopay' : 'Manual'}</span>
+            </div>
+          </div>
+          <div className="list-row-actions">
+            {settled ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => void deleteRecord('bills', bill.id)}
+              >
+                Delete
+              </button>
+            ) : (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setPayModalBill(bill);
+                setPayAmountInput((bill.amountCents / 100).toFixed(2));
+                setPayDate(todayIso());
+                setPayNote(bill.autopay ? 'Autopay' : '');
+              }}
+            >
+              Mark paid
+            </button>
+            )}
+            {payments.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-expanded={expanded}
+                onClick={() => setExpandedId(expanded ? null : bill.id)}
+              >
+                {expanded ? 'Hide history' : 'History'}
+              </button>
+            )}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(bill)}>
+              Edit
+            </button>
+          </div>
+        </div>
+
+        {expanded && payments.length > 0 && (
+          <div className="detail-box">
+            <div className="list-row-meta" style={{ marginBottom: 8 }}>
+              <span>Category: {bill.category}</span>
+              {bill.notes && <span>Notes: {bill.notes}</span>}
+            </div>
+            <div className="section-title" style={{ marginBottom: 6 }}>
+              Payment history
+            </div>
+            {payments.length === 0 ? (
+              <p className="muted" style={{ margin: 0 }}>
+                No payments logged yet.
+              </p>
+            ) : (
+              <div className="list">
+                {payments.map((p) => (
+                  <div className="list-row" key={p.id} style={{ padding: '4px 0' }}>
+                    <span className="num">{formatShortDate(p.paidAt)}</span>
+                    <span className="num">{formatCurrency(p.amountCents)}</span>
+                    <span className="muted">{p.note || 'Paid'}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+
+  };
+
   return (
     <div>
       <div className="page-header">
@@ -119,7 +218,7 @@ export const BillsView: React.FC = () => {
         </div>
       </div>
 
-      {bills.length > 0 && (
+      {activeBills.length > 0 && (
         <div className="summary-strip">
           <div className="summary-cell">
             <span className="summary-label">Monthly normalized</span>
@@ -132,7 +231,7 @@ export const BillsView: React.FC = () => {
           <div className="summary-cell">
             <span className="summary-label">Autopay</span>
             <span className="summary-value num">
-              {autopayCount} / {bills.length}
+              {autopayCount} / {activeBills.length}
             </span>
           </div>
         </div>
@@ -144,86 +243,17 @@ export const BillsView: React.FC = () => {
           actionLabel="Add bill"
           onAction={openNew}
         />
+      ) : activeBills.length > 0 ? (
+        <div className="list">{activeBills.map(renderBill)}</div>
       ) : (
-        <div className="list">
-          {sorted.map((bill) => {
-            const due = formatRelativeDue(bill.nextDueAt);
-            const expanded = expandedId === bill.id;
-            const payments = paymentsOf(bill.id, billPayments);
-            return (
-              <div className="list-row" key={bill.id} style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-                <div className="split-row" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start' }}>
-                  <div className="list-row-main">
-                    <div className="list-row-title">{bill.payee}</div>
-                    <div className="list-row-meta">
-                      <span className="num" style={{ color: 'var(--text)', fontWeight: 600 }}>
-                        {formatCurrency(bill.amountCents)}
-                      </span>
-                      <span>{bill.recurrence}</span>
-                      <span className="num">Day {bill.dueDay}</span>
-                      <span className={`num status-${due.status}`}>{due.label}</span>
-                      <span>{bill.autopay ? 'Autopay' : 'Manual'}</span>
-                    </div>
-                  </div>
-                  <div className="list-row-actions">
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => {
-                        setPayModalBill(bill);
-                        setPayAmountInput((bill.amountCents / 100).toFixed(2));
-                        setPayDate(todayIso());
-                        setPayNote(bill.autopay ? 'Autopay' : '');
-                      }}
-                    >
-                      Mark paid
-                    </button>
-                    {payments.length > 0 && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        aria-expanded={expanded}
-                        onClick={() => setExpandedId(expanded ? null : bill.id)}
-                      >
-                        {expanded ? 'Hide history' : 'History'}
-                      </button>
-                    )}
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(bill)}>
-                      Edit
-                    </button>
-                  </div>
-                </div>
+        <p className="muted">No unpaid bills.</p>
+      )}
 
-                {expanded && payments.length > 0 && (
-                  <div className="detail-box">
-                    <div className="list-row-meta" style={{ marginBottom: 8 }}>
-                      <span>Category: {bill.category}</span>
-                      {bill.notes && <span>Notes: {bill.notes}</span>}
-                    </div>
-                    <div className="section-title" style={{ marginBottom: 6 }}>
-                      Payment history
-                    </div>
-                    {payments.length === 0 ? (
-                      <p className="muted" style={{ margin: 0 }}>
-                        No payments logged yet.
-                      </p>
-                    ) : (
-                      <div className="list">
-                        {payments.map((p) => (
-                          <div className="list-row" key={p.id} style={{ padding: '4px 0' }}>
-                            <span className="num">{formatShortDate(p.paidAt)}</span>
-                            <span className="num">{formatCurrency(p.amountCents)}</span>
-                            <span className="muted">{p.note || 'Paid'}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+      {paidBills.length > 0 && (
+        <details className="paid-bills">
+          <summary>Paid ({paidBills.length})</summary>
+          <div className="list">{paidBills.map(renderBill)}</div>
+        </details>
       )}
 
       <Modal

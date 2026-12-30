@@ -13,6 +13,8 @@ import {
   CALENDAR_KINDS,
   PROJECTION_DAYS,
   buildCalendarEntries,
+  dedupeAgendaEntries,
+  entryCadence,
   filterCalendarEntries,
   kindLabel,
   sourceOfEntry,
@@ -203,9 +205,11 @@ export const CalendarView: React.FC = () => {
   const recordedEntries = allEntries.filter(
     (e) => !pending(e) && e.date >= today && e.date <= rangeEnd
   );
-  const agendaEntries = recordedEntries.length > 0
+  const combinedAgenda = recordedEntries.length > 0
     ? [...upcomingEntries, ...recordedEntries].sort((a, b) => a.date.localeCompare(b.date))
     : upcomingEntries;
+
+  const agendaEntries = mode === 'agenda' ? dedupeAgendaEntries(combinedAgenda) : combinedAgenda;
 
   const hasLater = useMemo(() => {
     if (mode !== 'agenda' || showLater) return false;
@@ -216,12 +220,21 @@ export const CalendarView: React.FC = () => {
       showKinds,
       activeMemberFilter
     );
-    return later.some((e) => e.date >= after);
-  }, [mode, showLater, today, calendarData, showKinds, activeMemberFilter]);
+    const shown = new Set(upcomingEntries.map((e) => e.kind + '-' + e.sourceId));
+    return later.some((e) =>
+      e.date >= after &&
+      (e.kind === 'event' || e.status === 'paid' || e.status === 'done' || !shown.has(e.kind + '-' + e.sourceId))
+    );
+  }, [mode, showLater, today, calendarData, showKinds, activeMemberFilter, upcomingEntries]);
 
   const renderEntry = (entry: CalendarEntry, showDate = false) => {
-    const status = entry.status === 'projected' ? 'Projected' : entry.status === 'paid' ? 'Paid' : entry.status === 'done' ? 'Done' : '';
-    const details = [kindLabel(entry.kind), status, showDate ? formatCompactDate(entry.date) : '', ...entry.details, entry.rawEvent?.notes ?? ''].filter(Boolean);
+    const status = entry.status === 'paid' ? 'Paid' : entry.status === 'done' ? 'Done' : '';
+    const cadence = mode === 'agenda' ? entryCadence(entry, calendarData) : '';
+    const extra = [
+      ...(cadence ? [cadence] : []),
+      ...entry.details.filter((detail) => detail !== cadence),
+    ];
+    const details = [kindLabel(entry.kind), status, showDate ? formatCompactDate(entry.date) : '', ...extra, entry.rawEvent?.notes ?? ''].filter(Boolean);
     return (
       <button
         type="button"
@@ -239,7 +252,7 @@ export const CalendarView: React.FC = () => {
             <span className="entry-kind">{kindLabel(entry.kind)}</span>
             {status && <span>{status}</span>}
             {showDate && <span className="num">{formatCompactDate(entry.date)}</span>}
-            {entry.details.map((detail, i) => <span key={i}>{detail}</span>)}
+            {extra.map((detail, i) => <span key={i}>{detail}</span>)}
             {entry.rawEvent?.notes && <span>{entry.rawEvent.notes}</span>}
           </span>
         </span>
@@ -369,7 +382,7 @@ export const CalendarView: React.FC = () => {
                   </span>
                   {items.slice(0, 3).map((item) => {
                     const overdue = item.date < today && pending(item) && item.status !== 'projected' && item.kind !== 'event' && item.kind !== 'warranty';
-                    const status = item.status ? ' (' + item.status + ')' : '';
+                    const status = item.status === 'paid' || item.status === 'done' ? ' (' + item.status + ')' : '';
                     return (
                       <span key={item.id} className={'cal-entry' + (overdue ? ' overdue' : '') + (item.status ? ' ' + item.status : '')} title={item.title + status}>
                         {item.title}{status}

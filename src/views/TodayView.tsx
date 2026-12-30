@@ -47,9 +47,14 @@ export const TodayView: React.FC<TodayViewProps> = ({ onNavigate }) => {
     assets.length === 0;
 
   const entries = buildCalendarEntries(homebase);
-  const overdue = entries.filter((e) => e.kind !== 'event' && e.kind !== 'warranty' && e.date < today);
+  const isOnList = (invId: string) =>
+    groceryItems.some((g) => !g.deletedAt && !g.checked && g.inventoryItemId === invId);
+  const needsAttention = (e: CalendarEntry) => e.kind !== 'purchase' || !isOnList(e.sourceId);
+  const overdue = entries.filter(
+    (e) => e.kind !== 'event' && e.kind !== 'warranty' && e.date < today && needsAttention(e)
+  );
   const upcoming = entries.filter(
-    (e) => e.kind !== 'event' && e.date >= today && e.date <= weekOut
+    (e) => e.kind !== 'event' && e.date >= today && e.date <= weekOut && needsAttention(e)
   );
 
   // Low-stock items without a scheduled purchase in this week still need attention.
@@ -57,24 +62,25 @@ export const TodayView: React.FC<TodayViewProps> = ({ onNavigate }) => {
     [...overdue, ...upcoming].filter((e) => e.kind === 'purchase').map((e) => e.sourceId)
   );
   const lowStock = inventoryItems.filter(
-    (item) => item.quantity <= item.reorderThreshold && !shownInventory.has(item.id)
+    (item) => item.quantity <= item.reorderThreshold && !shownInventory.has(item.id) && !isOnList(item.id)
   );
+  const listedInventory = new Set(
+    entries
+      .filter((e) => e.kind === 'purchase' && e.date <= weekOut && isOnList(e.sourceId))
+      .map((e) => e.sourceId)
+  );
+  for (const item of inventoryItems) {
+    if (item.quantity <= item.reorderThreshold && isOnList(item.id)) listedInventory.add(item.id);
+  }
 
   const agendaEvents = entries.filter(
     (e) => e.kind === 'event' && e.date >= today && e.date <= weekOut
   );
 
-  const isOnList = (invId: string) =>
-    groceryItems.some((g) => !g.checked && g.inventoryItemId === invId);
-
   const inventoryAction = (id: string) => {
     const item = inventoryItems.find((i) => i.id === id);
     if (!item) return null;
-    return isOnList(id) ? (
-      <button type="button" className="btn btn-sm" onClick={() => onNavigate('lists')}>
-        View grocery list
-      </button>
-    ) : (
+    return (
       <button type="button" className="btn btn-sm" onClick={() => void addInventoryToGrocery(item)}>
         Add to list
       </button>
@@ -110,8 +116,6 @@ export const TodayView: React.FC<TodayViewProps> = ({ onNavigate }) => {
       action = inventoryAction(entry.sourceId);
     }
 
-    const listedPurchase = entry.kind === 'purchase' && isOnList(entry.sourceId);
-
     return (
       <div className="list-row" key={entry.id}>
         <div className="list-row-main">
@@ -125,9 +129,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onNavigate }) => {
           </button>
           <div className="list-row-meta">
             <span className="entry-kind">{kindLabel(entry.kind)}</span>
-            {listedPurchase
-              ? <span>On grocery list</span>
-              : <span className={'num status-' + due.status}>{due.label}</span>}
+            <span className={'num status-' + due.status}>{due.label}</span>
             {entry.details.map((detail, i) => <span key={i}>{detail}</span>)}
           </div>
         </div>
@@ -240,6 +242,18 @@ export const TodayView: React.FC<TodayViewProps> = ({ onNavigate }) => {
               </div>
             )}
           </section>
+          {listedInventory.size > 0 && (
+            <section className="section">
+              <div className="section-head">
+                <p className="muted" style={{ margin: 0 }}>
+                  {listedInventory.size} {listedInventory.size === 1 ? 'item' : 'items'} on the grocery list
+                </p>
+                <button type="button" className="btn btn-sm" onClick={() => onNavigate('lists')}>
+                  View grocery list
+                </button>
+              </div>
+            </section>
+          )}
         </>
       )}
     </div>

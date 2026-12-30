@@ -86,6 +86,18 @@ export function computeDepreciation(asset: Asset, asOfIso = todayIso()): Depreci
   };
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export function depreciationYearLabel(row: DepreciationYearRow, startIso: string): string {
+  if (row.months === 12) return String(row.calendarYear);
+  const startMonth = row.yearNumber === 1 ? Number(startIso.slice(5, 7)) - 1 : 0;
+  const endMonth = startMonth + row.months - 1;
+  if (startMonth === endMonth) return row.calendarYear + ' (' + MONTHS[startMonth] + ')';
+  if (endMonth === 11) return row.calendarYear + ' (from ' + MONTHS[startMonth] + ')';
+  if (startMonth === 0) return row.calendarYear + ' (through ' + MONTHS[endMonth] + ')';
+  return row.calendarYear + ' (' + MONTHS[startMonth] + '–' + MONTHS[endMonth] + ')';
+}
+
 export function depreciationCsv(summary: DepreciationSummary): string {
   const dollars = (cents: number) => (cents / 100).toFixed(2);
   return [

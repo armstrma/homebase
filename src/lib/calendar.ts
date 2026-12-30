@@ -11,8 +11,8 @@ import type {
   NavSection,
   UpkeepTask,
 } from '../types/models';
-import { addDays, addMonthsClamped, diffDays, formatCurrency, formatTimeRange, todayIso } from './dates';
-import { assigneesOf } from './activity';
+import { addDays, addMonthsClamped, diffDays, formatCadence, formatCurrency, formatInterval, formatTimeRange, todayIso } from './dates';
+import { assigneesOf, settlementOf } from './activity';
 import { formatQty } from './format';
 
 export type CalItemKind = 'event' | 'bill' | 'upkeep' | 'chore' | 'purchase' | 'warranty';
@@ -158,6 +158,7 @@ export function buildCalendarEntries(data: CalendarData, range?: CalendarRange, 
     add('event', ev.id, ev.date, ev.title, [time, who], ev.memberId, ev);
   }
   for (const b of data.bills) {
+    if (settlementOf(b, data.billPayments)) continue;
     add('bill', b.id, b.nextDueAt, b.payee,
       [formatCurrency(b.amountCents), b.autopay ? 'Autopay' : '']);
   }
@@ -323,6 +324,49 @@ export function filterCalendarEntries(
     if (memberFilter === 'SHARED') return entry.memberId === null;
     return entry.memberId === memberFilter || entry.memberId === null;
   });
+}
+
+/** Agenda keeps the first pending occurrence of each source, plus recorded history. */
+export function dedupeAgendaEntries(entries: CalendarEntry[]): CalendarEntry[] {
+  const seen = new Set<string>();
+  return entries.filter((e) => {
+    if (e.kind === 'event' || e.status === 'paid' || e.status === 'done') return true;
+    const key = e.kind + '-' + e.sourceId;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export function entryCadence(entry: CalendarEntry, data: CalendarData): string {
+  if (entry.status === 'paid' || entry.status === 'done') return '';
+  switch (entry.kind) {
+    case 'chore': {
+      const c = data.chores.find((x) => x.id === entry.sourceId);
+      return c ? formatChoreCadence(c.recurrence) : '';
+    }
+    case 'upkeep': {
+      const t = data.upkeepTasks.find((x) => x.id === entry.sourceId);
+      return t ? formatInterval(t.intervalValue, t.intervalUnit) : '';
+    }
+    case 'bill': {
+      const b = data.bills.find((x) => x.id === entry.sourceId);
+      if (!b) return '';
+      switch (b.recurrence) {
+        case 'monthly': return 'Every month';
+        case 'quarterly': return 'Every 3 months';
+        case 'annual': return 'Every year';
+        case 'one-time': return '';
+      }
+      return '';
+    }
+    case 'purchase': {
+      const i = data.inventoryItems.find((x) => x.id === entry.sourceId);
+      return i?.cadenceDays ? formatCadence(i.cadenceDays) : '';
+    }
+    default:
+      return '';
+  }
 }
 
 export function sourceOfEntry(entry: CalendarEntry): CalendarSource {

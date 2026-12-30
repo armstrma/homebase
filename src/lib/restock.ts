@@ -319,6 +319,19 @@ export function deleteWithHistory<K extends EntityName>(
   return { label: recordLabel(existing), records, clearedSupplies };
 }
 
+/** Clears checked grocery lines without changing inventory. */
+export function clearCheckedGroceryLines(tx: StoreTransaction): Deletion | null {
+  const now = new Date().toISOString();
+  const records: DeletionRecord[] = [];
+  for (const g of tx.list('groceryItems')) {
+    if (!g.checked) continue;
+    tx.put('groceryItems', { ...g, deletedAt: now });
+    records.push({ entity: 'groceryItems', id: g.id, deletedAt: now });
+  }
+  if (records.length === 0) return null;
+  return { label: 'checked grocery items', records, clearedSupplies: [] };
+}
+
 export function restoreDeletion(tx: StoreTransaction, deletion: Deletion, today: string): void {
   for (const d of deletion.records) {
     const record = tx.get(d.entity, d.id);

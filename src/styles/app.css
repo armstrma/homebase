@@ -968,6 +968,23 @@ a {
   margin-bottom: 16px;
 }
 
+@media (min-width: 768px) {
+  .calendar-filters {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+  }
+
+  .calendar-filters .page-actions {
+    column-gap: 12px;
+  }
+
+  .calendar-member-filter {
+    margin-left: auto;
+  }
+}
+
 .calendar-filters .page-actions {
   column-gap: 16px;
   row-gap: 8px;
@@ -1239,4 +1256,70 @@ button:disabled {
   .asset-row > div:first-child > .list-row-main {
     flex: 1 1 100%;
   }
+}
+
+.asset-detail {
+  margin-top: 12px;
+  padding: 12px 0 4px;
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.asset-total {
+  margin: 12px 0 0;
+  padding: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--text-secondary);
+}
+
+.depreciation-note {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--text-secondary);
+}
+
+.depreciation-heading {
+  align-items: center;
+}
+
+.depreciation-table {
+  border: 0;
+  border-radius: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.depreciation-table .data-table th,
+.depreciation-table .data-table td {
+  font-variant-numeric: tabular-nums;
+  border-bottom: 1px solid var(--border);
+}
+
+.depreciation-table .data-table th {
+  background: transparent;
+}
+
+.depreciation-table .data-table th:first-child,
+.depreciation-table .data-table td:first-child {
+  padding-left: 0;
+}
+
+.depreciation-table .data-table th:last-child,
+.depreciation-table .data-table td:last-child {
+  padding-right: 0;
+}
+
+.paid-bills {
+  margin-top: 24px;
+}
+
+.paid-bills > summary {
+  cursor: pointer;
+  padding: 12px 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.depreciation-table .data-table td:first-child {
+  white-space: nowrap;
 }
