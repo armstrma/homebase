@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --bg: #faf9f7;
   --surface: #ffffff;
   --surface-subtle: #f1efea;
@@ -22,11 +23,12 @@
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --sidebar-w: 224px;
   --header-h: 48px;
-  --bottom-nav-h: 56px;
+  --bottom-nav-h: 60px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --bg: #111315;
     --surface: #181b1f;
     --surface-subtle: #1f2328;
@@ -48,6 +50,7 @@
 }
 
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --bg: #111315;
   --surface: #181b1f;
   --surface-subtle: #1f2328;
@@ -90,6 +93,18 @@ button, input, select, textarea {
 
 button {
   cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Fallback for buttons without a component-specific style. */
+:where(button) {
+  margin: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background-color: var(--surface);
+  color: var(--text);
 }
 
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
@@ -1374,5 +1389,97 @@ button:disabled {
   .inventory-row .list-row-meta,
   .inventory-row .inventory-status {
     margin-top: 0;
+  }
+}
+
+/* Navigation icons and More sheet */
+.nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  color: var(--text-secondary);
+}
+
+.nav-icon svg {
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.active > .nav-icon {
+  color: var(--accent);
+}
+
+.mobile-settings.active {
+  background: var(--accent-subtle);
+  color: var(--accent);
+}
+
+.mobile-subnav .tab-btn {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 8px;
+}
+
+.mobile-subnav .tab-btn.active {
+  color: var(--accent);
+}
+
+.more-list {
+  border-top: 0;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.more-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 12px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+  text-align: left;
+}
+
+.more-item.active {
+  background: var(--accent-subtle);
+  color: var(--accent);
+}
+
+.more-item:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .more-item:not(.active):hover {
+    background: var(--surface-subtle);
+  }
+
+  .mobile-settings.active:hover {
+    background: var(--accent-subtle);
+    color: var(--accent);
+  }
+}
+
+@media (min-width: 768px) {
+  .sidebar-btn {
+    min-height: 44px;
   }
 }

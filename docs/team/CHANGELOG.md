@@ -2,6 +2,13 @@
 
 Newest at top.
 
+## v1.7 — Dec 30, 2026, 8:04 AM PT (Readable More sheet and navigation icons)
+
+- **Fix:** The More sheet reused `.sidebar-btn`, whose styles only applied at widths of 768px and above. On phones, its buttons fell back to native browser styling. Chores, Bills, Stuff, and Settings are now full-width, 52px-tall list rows using the app's light and dark theme colors, with the current section highlighted.
+- **Buttons:** Reviewed all 103 button elements in the source. The More sheet was the only place falling back to native button defaults. Added a global reset and themed fallback styles, and matched native form controls to the selected theme.
+- **Navigation:** Added 20px inline SVG line icons with a 1.5 stroke to the bottom tab bar, More sheet, mobile subnavigation, mobile Settings button, and desktop sidebar. Text labels remain. Icons are muted gray when inactive and use the existing accent color when active.
+- **Verification:** Production build passed; all 46 Vitest tests passed. Headless Chrome checked all eight sections with empty and sample data at 390px and 1280px in light and dark mode, plus a 320px mobile check. All four More sheet rows opened their sections. No console errors, horizontal overflow, or visible button text below 4.5:1 contrast.
+
 ## v1.6 — Dec 30, 2026, 7:42 AM PT (Final stabilization and polish)
 
 - **Commit:** 3497a7a. GitHub Actions deploy run 52783283520 succeeded; https://armstrma.github.io/homebase/ returned HTTP 200 and served the new build (`index-pKNtFeco.js` and `index-f0NbOKlV.css`).

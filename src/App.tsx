@@ -3,6 +3,7 @@ import { useHomebase } from './store/HomebaseContext';
 import type { NavSection } from './types/models';
 import type { CalendarSource } from './lib/calendar';
 import { Modal } from './components/Modal';
+import { NavIcon } from './components/Icons';
 import { formatQty } from './lib/format';
 import { NavigationContext, parseRoute, routeHash, type Route } from './lib/navigation';
 import { TodayView } from './views/TodayView';
@@ -110,6 +111,7 @@ export const App: React.FC = () => {
               className={`sidebar-btn ${section === item.id ? 'active' : ''}`}
               onClick={() => setSection(item.id)}
             >
+              <NavIcon section={item.id} />
               <span>{item.label}</span>
             </button>
           ))}
@@ -120,6 +122,7 @@ export const App: React.FC = () => {
             className={`sidebar-btn ${section === 'settings' ? 'active' : ''}`}
             onClick={() => setSection('settings')}
           >
+            <NavIcon section="settings" />
             <span>Settings</span>
           </button>
 </div>
@@ -132,10 +135,11 @@ export const App: React.FC = () => {
         <div className="mobile-header-actions">
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
+            className={'btn btn-ghost btn-sm mobile-settings' + (section === 'settings' ? ' active' : '')}
             onClick={() => setSection('settings')}
           >
-            Settings
+            <NavIcon section="settings" />
+            <span>Settings</span>
           </button>
         </div>
       </header>
@@ -151,7 +155,8 @@ export const App: React.FC = () => {
                 className={`tab-btn ${section === id ? 'active' : ''}`}
                 onClick={() => setSection(id)}
               >
-                {label}
+                <NavIcon section={id} />
+                <span>{label}</span>
               </button>
             );
           })}
@@ -188,6 +193,7 @@ export const App: React.FC = () => {
               className={`bottom-nav-btn ${section === id ? 'active' : ''}`}
               onClick={() => setSection(id)}
             >
+              <NavIcon section={id} />
               <span>{item.label}</span>
             </button>
           );
@@ -197,12 +203,13 @@ export const App: React.FC = () => {
           className={`bottom-nav-btn ${isMoreActive ? 'active' : ''}`}
           onClick={() => setMoreOpen(true)}
         >
+          <NavIcon section="more" />
           <span>More</span>
         </button>
       </nav>
 
       <Modal open={moreOpen} title="More sections" onClose={() => setMoreOpen(false)}>
-        <div className="list">
+        <div className="list more-list">
           {(['chores', 'bills', 'stuff', 'settings'] as NavSection[]).map((id) => {
             const item =
               NAV_ITEMS.find((n) => n.id === id) ?? {
@@ -214,13 +221,14 @@ export const App: React.FC = () => {
               <button
                 key={id}
                 type="button"
-                className="sidebar-btn"
-                style={{ padding: '12px 8px' }}
+                className={'more-item' + (section === id ? ' active' : '')}
+                aria-current={section === id ? 'page' : undefined}
                 onClick={() => {
                   setSection(id);
                   setMoreOpen(false);
                 }}
               >
+                <NavIcon section={id} />
                 <span>{item.label}</span>
               </button>
             );

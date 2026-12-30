@@ -1,4 +1,5 @@
 import React from 'react';
+import type { NavSection } from '../types/models';
 
 interface IconProps {
   size?: number;
@@ -98,3 +99,36 @@ export const IconSunMoon: React.FC<IconProps> = ({ size = 16 }) => (
     <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
   </svg>
 );
+
+const navIcons: Record<NavSection | 'more', React.FC<IconProps>> = {
+  today: IconHome,
+  calendar: IconCalendar,
+  lists: IconList,
+  upkeep: IconWrench,
+  chores: ({ size = 20 }) => (
+    <svg {...base(size)}>
+      <rect x="4" y="3" width="16" height="18" rx="2" />
+      <path d="M8 12l2.5 2.5L16 9" />
+    </svg>
+  ),
+  bills: IconReceipt,
+  stuff: IconBox,
+  settings: IconSettings,
+  more: ({ size = 20 }) => (
+    <svg {...base(size)}>
+      <rect x="4" y="4" width="6" height="6" rx="1" />
+      <rect x="14" y="4" width="6" height="6" rx="1" />
+      <rect x="4" y="14" width="6" height="6" rx="1" />
+      <rect x="14" y="14" width="6" height="6" rx="1" />
+    </svg>
+  ),
+};
+
+export const NavIcon: React.FC<{ section: NavSection | 'more' }> = ({ section }) => {
+  const Icon = navIcons[section];
+  return (
+    <span className="nav-icon" aria-hidden="true">
+      <Icon size={20} />
+    </span>
+  );
+};
