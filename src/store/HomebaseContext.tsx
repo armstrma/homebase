@@ -30,7 +30,7 @@ import {
   type Shortage,
 } from '../lib/activity';
 import { buildDemoSnapshot } from '../lib/demoData';
-import { createBaseRecord, defaultDataStore, type DataStore } from './dataStore';
+import { createBaseRecord, defaultDataStore, touchRecord, type DataStore } from './dataStore';
 import {
   RESTOCK_ENTITIES,
   addInventoryLine,
@@ -76,13 +76,13 @@ interface HomebaseContextValue extends HomebaseState {
   deleteRecord: <K extends EntityName>(entity: K, id: string) => Promise<void>;
   toggleGroceryItem: (item: GroceryItem) => Promise<void>;
   clearCheckedGroceries: () => Promise<void>;
-  completeUpkeepTask: (task: UpkeepTask, note?: string, doneAt?: string) => Promise<void>;
+  completeUpkeepTask: (task: UpkeepTask, note?: string, doneAt?: string, inlineShortage?: boolean) => Promise<void>;
   completeChore: (chore: Chore, doneAt?: string) => Promise<void>;
   markBillPaid: (bill: Bill, amountCents?: number, note?: string, paidAt?: string) => Promise<void>;
   addInventoryToGrocery: (item: InventoryItem) => Promise<void>;
   adjustInventoryQuantity: (item: InventoryItem, delta: number) => Promise<void>;
   deletion: { label: string } | null;
-  shortage: (Shortage & { resolve: (confirmed: boolean) => void }) | null;
+  shortage: (Shortage & { resolve: (confirmed: boolean) => void; inline?: boolean }) | null;
   undoDeletion: () => Promise<void>;
   dismissDeletion: () => void;
   storageError: string | null;
@@ -136,7 +136,7 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
   });
 
   const [undoState, setUndoState] = useState<UndoState | null>(null);
-  const [shortage, setShortage] = useState<(Shortage & { resolve: (confirmed: boolean) => void }) | null>(null);
+  const [shortage, setShortage] = useState<(Shortage & { resolve: (confirmed: boolean) => void; inline?: boolean }) | null>(null);
   const pendingActions = useRef(new Map<string, string>());
   const [storageError, setStorageError] = useState<string | null>(null);
 
@@ -272,12 +272,17 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
     entity: K,
     data: SaveData<K>
   ): Promise<EntityMap[K]> => {
+    const deletedMessage = 'The ' + SAVE_LABELS[entity] + ' was deleted.';
+    const requireActive = (existing: EntityMap[K] | null) => {
+      if (data.id && (!existing || existing.deletedAt)) throw new Error(deletedMessage);
+    };
     try {
       const household = state.household ?? (await store.getHousehold());
       if (entity === 'upkeepTasks') {
         return await store.transact(['upkeepTasks', 'inventoryItems'], (tx) => {
           const input = data as unknown as SaveData<'upkeepTasks'>;
           const existing = input.id ? tx.get('upkeepTasks', input.id) : null;
+          if (input.id && (!existing || existing.deletedAt)) throw new Error(deletedMessage);
           const record = validateSupplyLink(tx, (
             existing ? { ...existing, ...input, deletedAt: null } : { ...input, ...createBaseRecord(household.id) }
           ) as UpkeepTask);
@@ -289,6 +294,7 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
         return await store.transact(['bills', 'assets'], (tx) => {
           const input = data as unknown as SaveData<'bills'>;
           const existing = input.id ? tx.get('bills', input.id) : null;
+          if (input.id && (!existing || existing.deletedAt)) throw new Error(deletedMessage);
           const record: Bill = existing
             ? { ...existing, ...input, deletedAt: null }
             : { type: 'regular', loan: null, assetId: null, ...input, ...createBaseRecord(household.id) };
@@ -301,22 +307,29 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
         });
       }
       if (data.id) {
-        const existing = await store.get(entity, data.id);
-        if (existing) {
-          const merged = { ...existing, ...data, deletedAt: null } as EntityMap[K];
+        const id = data.id;
+        return await store.transact([entity], (tx) => {
+          const existing = tx.get(entity, id);
+          requireActive(existing);
+          const merged = touchRecord({ ...existing!, ...data, deletedAt: null } as EntityMap[K]);
           if (entity === 'inventoryItems') {
             const current = existing as unknown as InventoryItem;
             const next = merged as unknown as InventoryItem;
             if (current.restockCycle) next.restockCycle = current.restockCycle;
           }
-          return await store.upsert(entity, merged);
-        }
+          tx.put(entity, merged);
+          return merged;
+        });
       }
       const base = createBaseRecord(household.id);
       const created = { ...data, ...base } as EntityMap[K];
       return await store.upsert(entity, created);
     } catch (error) {
-      setStorageError('Could not save the ' + SAVE_LABELS[entity] + '. Your changes are still in the form. Try again.');
+      setStorageError(
+        error instanceof Error && error.message === deletedMessage
+          ? 'Could not save the ' + SAVE_LABELS[entity] + ' because it was deleted. Your changes are still in the form.'
+          : 'Could not save the ' + SAVE_LABELS[entity] + '. Your changes are still in the form. Try again.'
+      );
       throw error;
     }
   }, [state.household, store]);
@@ -326,6 +339,7 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
       const household = state.household ?? (await store.getHousehold());
       return await store.transact(['chores', 'choreAssignees', 'inventoryItems'], (tx) => {
         const existing = data.id ? tx.get('chores', data.id) : null;
+        if (data.id && (!existing || existing.deletedAt)) throw new Error('The chore was deleted.');
         const chore = validateSupplyLink(tx, (
           existing ? { ...existing, ...data, deletedAt: null } : { ...data, ...createBaseRecord(household.id) }
         ) as Chore);
@@ -334,7 +348,11 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
         return chore;
       });
     } catch (error) {
-      setStorageError('Could not save the chore. Your changes are still in the form. Try again.');
+      setStorageError(
+        error instanceof Error && error.message === 'The chore was deleted.'
+          ? 'Could not save the chore because it was deleted. Your changes are still in the form.'
+          : 'Could not save the chore. Your changes are still in the form. Try again.'
+      );
       throw error;
     }
   }, [state.household, store]);
@@ -420,7 +438,8 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
     sourceType: 'chore' | 'upkeep',
     task: Chore | UpkeepTask,
     note: string,
-    doneAt: string
+    doneAt: string,
+    inlineShortage = false
   ): Promise<void> => {
     const key = sourceType + '-' + task.id;
     if (pendingActions.current.has(key)) return;
@@ -431,7 +450,7 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
       );
       if (result.status === 'shortage') {
         const info = result.shortage;
-        const confirmed = await new Promise<boolean>((resolve) => setShortage({ ...info, resolve }));
+        const confirmed = await new Promise<boolean>((resolve) => setShortage({ ...info, resolve, ...(inlineShortage ? { inline: true } : {}) }));
         setShortage(null);
         if (!confirmed) return;
         result = await store.transact(ACTIVITY_ENTITIES, (tx) =>
@@ -453,7 +472,8 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
   }, [store]);
 
   const completeUpkeepTask = useCallback(
-    (task: UpkeepTask, note = '', doneAt = todayIso()) => complete('upkeep', task, note, doneAt),
+    (task: UpkeepTask, note = '', doneAt = todayIso(), inlineShortage = false) =>
+      complete('upkeep', task, note, doneAt, inlineShortage),
     [complete]
   );
 

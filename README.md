@@ -56,16 +56,12 @@ npm run build
 
 ### Known gaps
 
-- Completing an upkeep task without enough stock opens a second shortage dialog on top of the completion dialog.
-- Saving an edit to a record deleted in another tab restores that record when using the general record or chore save path. Editing a deleted bill is rejected.
 - Payments migrated from v1 have no recorded due date; the calendar shows them on their recorded payment date. Paid calendar entries otherwise remain on their due date.
 - Undo covers only the most recent deletion, completion, payment, or clearing of checked groceries.
 - Version-4 JSON backups cannot be imported by previous app versions.
 
 ### Deferred backlog
 
-- Show supply shortages inline in the upkeep completion dialog.
-- Prevent general record and chore edits from restoring records deleted in another tab.
 - Add a camelCase↔snake_case mapping module for `SupabaseDataStore`.
 - Support multi-level undo.
 

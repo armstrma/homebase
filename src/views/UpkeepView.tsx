@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useHomebase } from '../store/HomebaseContext';
 import { useFocusedRecord, useNavigation } from '../lib/navigation';
 import { UPKEEP_CATEGORIES, type IntervalUnit, type UpkeepTask } from '../types/models';
@@ -6,12 +6,13 @@ import { addInterval, formatRelativeDue, formatShortDate, todayIso, formatInterv
 import { isDisposed } from '../lib/calendar';
 import { UPKEEP_TEMPLATES, type UpkeepTemplate } from '../lib/templates';
 import { Modal } from '../components/Modal';
+import { formatQty } from '../lib/format';
 import { EmptyState } from '../components/EmptyState';
 import { SupplyFields, SupplyStatus, fromSupplyDraft, toSupplyDraft } from '../components/SupplyFields';
 import { completionsOf } from '../lib/activity';
 
 export const UpkeepView: React.FC = () => {
-  const { upkeepTasks, assets, completions, saveRecord, deleteRecord, completeUpkeepTask } = useHomebase();
+  const { upkeepTasks, assets, completions, saveRecord, deleteRecord, completeUpkeepTask, shortage } = useHomebase();
   const { openSource } = useNavigation();
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -20,6 +21,14 @@ export const UpkeepView: React.FC = () => {
   const [doneNote, setDoneNote] = useState('');
   const [doneDate, setDoneDate] = useState(todayIso());
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const completing = useRef(false);
+  const [completingDone, setCompletingDone] = useState(false);
+  const shortageRef = useRef<HTMLParagraphElement>(null);
+  const inlineShortage = Boolean(doneModalTask && completingDone && shortage?.inline);
+
+  useEffect(() => {
+    if (inlineShortage) shortageRef.current?.focus();
+  }, [inlineShortage]);
 
   const [editing, setEditing] = useState<UpkeepTask | null>(null);
   const [title, setTitle] = useState('');
@@ -108,10 +117,25 @@ export const UpkeepView: React.FC = () => {
 
   const handleMarkDone = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!doneModalTask) return;
-    await completeUpkeepTask(doneModalTask, doneNote, doneDate);
-    setDoneModalTask(null);
-    setDoneNote('');
+    if (!doneModalTask || completing.current) return;
+    completing.current = true;
+    setCompletingDone(true);
+    try {
+      await completeUpkeepTask(doneModalTask, doneNote, doneDate, true);
+      setDoneModalTask(null);
+      setDoneNote('');
+    } finally {
+      completing.current = false;
+      setCompletingDone(false);
+    }
+  };
+
+  const closeDoneModal = () => {
+    if (inlineShortage && shortage) {
+      shortage.resolve(false);
+      return;
+    }
+    if (!completing.current) setDoneModalTask(null);
   };
 
   const isTemplateAdded = (tplTitle: string) =>
@@ -362,7 +386,7 @@ export const UpkeepView: React.FC = () => {
       <Modal
         open={Boolean(doneModalTask)}
         title={doneModalTask ? `Log completion: ${doneModalTask.title}` : 'Log completion'}
-        onClose={() => setDoneModalTask(null)}
+        onClose={closeDoneModal}
       >
         <form onSubmit={(e) => void handleMarkDone(e)} className="form-grid">
           <div className="field">
@@ -372,6 +396,7 @@ export const UpkeepView: React.FC = () => {
               type="date"
               className="input"
               required
+              disabled={completingDone}
               value={doneDate}
               onChange={(e) => setDoneDate(e.target.value)}
             />
@@ -381,18 +406,31 @@ export const UpkeepView: React.FC = () => {
             <input
               id="done-note"
               className="input"
+              disabled={completingDone}
               value={doneNote}
               onChange={(e) => setDoneNote(e.target.value)}
               placeholder="e.g. Installed MERV 11 filter"
             />
           </div>
+          {inlineShortage && shortage && (
+            <p ref={shortageRef} tabIndex={-1} role="alert" style={{ margin: 0 }}>
+              {shortage.label} needs {formatQty(shortage.requested, shortage.item.unit)} of {shortage.item.name}.{' '}
+              {formatQty(shortage.item.quantity, shortage.item.unit)} left.
+            </p>
+          )}
           <div className="modal-footer">
-            <button type="button" className="btn" onClick={() => setDoneModalTask(null)}>
+            <button type="button" className="btn" disabled={completingDone && !inlineShortage} onClick={closeDoneModal}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-primary">
-              Mark done
-            </button>
+            {inlineShortage && shortage ? (
+              <button key="confirm-shortage" type="button" className="btn btn-primary" onClick={() => shortage.resolve(true)}>
+                Complete and set stock to 0
+              </button>
+            ) : (
+              <button key="mark-done" type="submit" className="btn btn-primary" disabled={completingDone}>
+                Mark done
+              </button>
+            )}
           </div>
         </form>
       </Modal>

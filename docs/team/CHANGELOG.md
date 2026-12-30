@@ -2,6 +2,13 @@
 
 Newest at top.
 
+## v1.9 — Dec 30, 2026 (Deleted-record edits and inline supply shortages)
+
+- Editing a deleted or missing record is rejected across all record and chore save paths. General edits now check and write in one transaction.
+- The Upkeep completion dialog shows supply shortages inline, with the same cancel and confirm actions. Completions started elsewhere keep the existing shortage dialog.
+- No data-model or schema change.
+- Verification: Production build passed; all 74 Vitest tests passed, including 10 new tests.
+
 ## v1.7 — Dec 30, 2026, 8:04 AM PT (Readable More sheet and navigation icons)
 
 - **Fix:** The More sheet reused `.sidebar-btn`, whose styles only applied at widths of 768px and above. On phones, its buttons fell back to native browser styling. Chores, Bills, Stuff, and Settings are now full-width, 52px-tall list rows using the app's light and dark theme colors, with the current section highlighted.

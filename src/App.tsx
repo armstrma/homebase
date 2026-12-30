@@ -236,7 +236,7 @@ export const App: React.FC = () => {
         </div>
       </Modal>
       <Modal
-        open={Boolean(shortage)}
+        open={Boolean(shortage && !shortage.inline)}
         title="Not enough stock"
         onClose={() => shortage?.resolve(false)}
       >
