@@ -285,6 +285,21 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
           return record as unknown as EntityMap[K];
         });
       }
+      if (entity === 'bills') {
+        return await store.transact(['bills', 'assets'], (tx) => {
+          const input = data as unknown as SaveData<'bills'>;
+          const existing = input.id ? tx.get('bills', input.id) : null;
+          const record: Bill = existing
+            ? { ...existing, ...input, deletedAt: null }
+            : { type: 'regular', loan: null, assetId: null, ...input, ...createBaseRecord(household.id) };
+          if (record.assetId) {
+            const asset = tx.get('assets', record.assetId);
+            if (!asset || asset.deletedAt || asset.householdId !== record.householdId) record.assetId = null;
+          }
+          tx.put('bills', record);
+          return record as unknown as EntityMap[K];
+        });
+      }
       if (data.id) {
         const existing = await store.get(entity, data.id);
         if (existing) {
@@ -327,7 +342,7 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
   const updateBill = useCallback(
     async (id: string, data: BillChanges): Promise<Bill> => {
       try {
-        return await store.transact(['bills', 'billPayments'], (tx) => editBill(tx, id, data));
+        return await store.transact(['bills', 'billPayments', 'assets'], (tx) => editBill(tx, id, data));
       } catch (error) {
         setStorageError(
           error instanceof Error && error.message === 'The bill was deleted.'
@@ -358,6 +373,7 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
       } else {
         const deletion = undoState.deletion;
         const entities = Array.from(new Set(deletion.records.map((r) => r.entity)));
+        if (deletion.clearedAssetLinks?.length && !entities.includes('bills')) entities.push('bills');
         if ((deletion.clearedSupplies?.length ?? 0) > 0) {
           for (const entity of ['inventoryItems', 'upkeepTasks', 'chores'] as EntityName[]) {
             if (!entities.includes(entity)) entities.push(entity);
@@ -446,7 +462,7 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
     [complete]
   );
 
-  const markBillPaid = useCallback(async (bill: Bill, amountCents = bill.amountCents, note = '', paidAt = todayIso()) => {
+  const markBillPaid = useCallback(async (bill: Bill, amountCents?: number, note = '', paidAt = todayIso()) => {
     const key = 'bill-' + bill.id;
     if (pendingActions.current.has(key)) return;
     pendingActions.current.set(key, bill.updatedAt);

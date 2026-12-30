@@ -14,6 +14,7 @@ import type {
 import { createBaseRecord, type StoreTransaction } from '../store/dataStore';
 import { addInterval, nextBillDueDate, nextChoreDueDate } from './dates';
 import { reconcileRestocks } from './restock';
+import { initialLoanDue, isLoan, loanPayments, loanState, nextLoanDate, scheduledInstallment, splitLoanPayment } from './loans';
 
 export const ACTIVITY_ENTITIES: EntityName[] = [
   'upkeepTasks', 'chores', 'bills', 'completions', 'billPayments',
@@ -51,8 +52,18 @@ export function paymentsOf(billId: string, payments: BillPayment[]): BillPayment
       b.sequence - a.sequence);
 }
 
+/** A loan paid off at startup has no payment record; use isClosedBill for that case. */
+export function isClosedBill(bill: Bill, payments: BillPayment[] = []): boolean {
+  if (isLoan(bill)) return loanState(bill, payments).balanceCents === 0;
+  return Boolean(settlementOf(bill, payments));
+}
+
 /** A one-time bill is settled by an active payment for its due date or a migrated v1 payment. */
 export function settlementOf(bill: Bill, payments: BillPayment[] = []): BillPayment | undefined {
+  if (isLoan(bill)) {
+    const state = loanState(bill, payments);
+    return state.balanceCents === 0 ? state.lastPayment : undefined;
+  }
   if (bill.recurrence !== 'one-time') return undefined;
   const active = payments.filter((p) => !p.deletedAt && p.billId === bill.id);
   return active.find((p) => p.dueDate === bill.nextDueAt) ?? active.find((p) => p.dueDate === null);
@@ -66,7 +77,64 @@ export function editBill(tx: StoreTransaction, id: string, changes: BillChanges)
   const payments = tx.list('billPayments');
   const settled = settlementOf(existing, payments);
   const updated: Bill = { ...existing, ...changes };
-  if (settled && updated.recurrence === 'one-time' && updated.nextDueAt !== existing.nextDueAt) {
+  if (updated.assetId) {
+    const asset = tx.get('assets', updated.assetId);
+    if (!asset || asset.deletedAt || asset.householdId !== existing.householdId) updated.assetId = null;
+  }
+  const allPayments = tx.list('billPayments', { includeDeleted: true }).filter((p) => p.billId === id);
+  const maxSequence = allPayments.reduce((max, p) => Math.max(max, p.sequence), 0);
+
+  if (isLoan(updated)) {
+    const before = isLoan(existing) ? existing.loan : null;
+    const loan = { ...updated.loan };
+    const overrideChanged = !before ||
+      before.balanceOverrideCents !== loan.balanceOverrideCents ||
+      before.balanceAsOf !== loan.balanceAsOf;
+    loan.startSequence = before ? before.startSequence : maxSequence;
+    if (!before) {
+      loan.overrideSequence = loan.balanceOverrideCents !== null ? maxSequence : 0;
+    } else if (overrideChanged) {
+      loan.overrideSequence = loan.balanceOverrideCents !== null ? maxSequence : 0;
+    } else {
+      loan.overrideSequence = before.overrideSequence;
+    }
+    updated.loan = loan;
+    updated.recurrence = 'monthly';
+    updated.dueDay = Number(loan.firstPaymentDate.slice(8, 10));
+    updated.amountCents = loan.monthlyPaymentCents + loan.extraPrincipalCents;
+
+    if (overrideChanged) {
+      updated.nextDueAt = initialLoanDue(loan);
+      if (before && loan.balanceOverrideCents === null) {
+        const recorded = loanPayments(updated as Bill & { type: 'loan'; loan: typeof loan }, payments);
+        const last = recorded[recorded.length - 1];
+        if (last?.dueDate) updated.nextDueAt = nextLoanDate(loan, last.dueDate);
+      }
+    } else if (before && before.firstPaymentDate !== loan.firstPaymentDate) {
+      const recorded = loanPayments(updated as Bill & { type: 'loan'; loan: typeof loan }, payments);
+      const last = recorded[recorded.length - 1];
+      updated.nextDueAt = initialLoanDue(loan);
+      if (last?.dueDate) {
+        // Keep the next installment in the month that was already next.
+        const targetMonth = existing.nextDueAt.slice(0, 7);
+        let candidate = initialLoanDue(loan);
+        for (let i = 0; i <= 1200 && candidate.slice(0, 7) < targetMonth; i++) {
+          candidate = nextLoanDate(loan, candidate);
+        }
+        updated.nextDueAt = candidate;
+      }
+    } else {
+      updated.nextDueAt = existing.nextDueAt;
+    }
+    const paidDates = new Set(payments.filter((p) => p.billId === id && p.dueDate).map((p) => p.dueDate));
+    for (let i = 0; i < 2400 && paidDates.has(updated.nextDueAt); i++) {
+      updated.nextDueAt = nextLoanDate(loan, updated.nextDueAt);
+    }
+    tx.put('bills', updated);
+    return updated;
+  }
+  if (updated.type === 'regular') updated.loan = null;
+  if (!isLoan(existing) && settled && updated.recurrence === 'one-time' && updated.nextDueAt !== existing.nextDueAt) {
     const target = payments.find(
       (p) => !p.deletedAt && p.billId === id && p.id !== settled.id && p.dueDate === updated.nextDueAt
     );
@@ -255,7 +323,7 @@ export function completeRoutine(
 export function payBill(
   tx: StoreTransaction,
   captured: Bill,
-  amountCents: number,
+  amountInput: number | undefined,
   note: string,
   paidAt: string
 ): ActivityUndo | null {
@@ -269,6 +337,14 @@ export function payBill(
   if (bill.nextDueAt !== captured.nextDueAt || duplicate) {
     return null;
   }
+  if (isClosedBill(bill, payments)) return null;
+  let loanSplit: BillPayment['loanSplit'];
+  let amountCents = amountInput ?? bill.amountCents;
+  if (isLoan(bill)) {
+    const { balanceCents } = loanState(bill, payments);
+    amountCents = amountInput ?? scheduledInstallment(bill.loan, balanceCents, bill.nextDueAt).paymentCents;
+    loanSplit = splitLoanPayment(bill.loan, balanceCents, bill.nextDueAt, amountCents);
+  }
   const payment: BillPayment = {
     ...createBaseRecord(bill.householdId),
     billId: bill.id,
@@ -279,7 +355,10 @@ export function payBill(
     previousNextDueAt: bill.nextDueAt,
     sequence: payments.reduce((max, p) => Math.max(max, p.sequence), 0) + 1,
   };
-  const nextDue = bill.recurrence === 'one-time'
+  if (loanSplit) payment.loanSplit = loanSplit;
+  const nextDue = isLoan(bill)
+    ? nextLoanDate(bill.loan, bill.nextDueAt)
+    : bill.recurrence === 'one-time'
     ? bill.nextDueAt
     : nextBillDueDate(bill.nextDueAt, bill.recurrence, bill.dueDay);
   tx.put('billPayments', payment);
@@ -296,6 +375,14 @@ export function undoActivity(tx: StoreTransaction, undo: ActivityUndo, today: st
     if (!bill || bill.deletedAt) throw new Error('The bill was deleted.');
     if (tx.list('billPayments').some((p) => p.billId === bill.id && p.sequence > payment.sequence)) {
       throw new Error('A later payment was recorded.');
+    }
+    if (isLoan(bill) && payment.loanSplit) {
+      const loan = bill.loan;
+      const threshold = loan.balanceOverrideCents !== null
+        ? Math.max(loan.startSequence, loan.overrideSequence) : loan.startSequence;
+      if (payment.sequence <= threshold) {
+        throw new Error('The loan balance was changed after this payment.');
+      }
     }
     tx.put('billPayments', { ...payment, deletedAt: now });
     tx.put('bills', { ...bill, nextDueAt: payment.previousNextDueAt });

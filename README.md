@@ -50,7 +50,7 @@ npm run build
 - **Calendar:** Combines family events with recurring bills, chores, upkeep, and purchases in month and agenda views; exports current items as `.ics`.
 - **Lists:** Groups groceries by store, suggests restocks, updates linked inventory on checkout, and supports undo when clearing checked items.
 - **Upkeep and chores:** Tracks recurring maintenance and rotating chores, deducts linked supplies on completion, and supports undo.
-- **Bills:** Records recurring and one-time bills, keeps paid one-time bills separate, and summarizes estimated monthly and annual costs.
+- **Bills:** Records recurring, one-time, and loan bills; shows loan amortization and balances; links bills to assets for reference; and summarizes estimated monthly and annual costs.
 - **Stuff:** Tracks household inventory and assets, with monthly straight-line depreciation, disposal, and CSV export.
 - **Settings:** Manages the household, members, and theme, and imports and exports JSON backups stored locally in the browser.
 
@@ -60,13 +60,12 @@ npm run build
 - Saving an edit to a record deleted in another tab restores that record when using the general record or chore save path. Editing a deleted bill is rejected.
 - Payments migrated from v1 have no recorded due date; the calendar shows them on their recorded payment date. Paid calendar entries otherwise remain on their due date.
 - Undo covers only the most recent deletion, completion, payment, or clearing of checked groceries.
-- Version-3 JSON backups cannot be imported by previous app versions.
+- Version-4 JSON backups cannot be imported by previous app versions.
 
 ### Deferred backlog
 
 - Show supply shortages inline in the upkeep completion dialog.
 - Prevent general record and chore edits from restoring records deleted in another tab.
-- Link bills to assets through `bills.asset_id` to show each asset's cost of ownership.
 - Add a camelCase↔snake_case mapping module for `SupabaseDataStore`.
 - Support multi-level undo.
 

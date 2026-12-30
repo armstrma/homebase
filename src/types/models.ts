@@ -133,7 +133,37 @@ export const BILL_CATEGORIES = [
   'Other',
 ] as const;
 
+export interface LoanTerms {
+  lender: string;
+  principalCents: number;
+  /** Annual percentage rate, for example 5.9. */
+  apr: number;
+  termMonths: number;
+  firstPaymentDate: string;
+  /** Principal and interest payment, excluding extra principal. */
+  monthlyPaymentCents: number;
+  paymentOverridden: boolean;
+  extraPrincipalCents: number;
+  /** Principal remaining at the end of balanceAsOf, for a loan already in progress. */
+  balanceOverrideCents: number | null;
+  balanceAsOf: string | null;
+  /** Payments at or below this sequence predate making this bill a loan. */
+  startSequence: number;
+  /** Payments at or below this sequence are reflected in the balance override. */
+  overrideSequence: number;
+}
+
+export interface LoanSplit {
+  principalCents: number;
+  interestCents: number;
+  balanceCents: number;
+}
+
 export interface Bill extends BaseRecord {
+  type?: 'regular' | 'loan';
+  loan?: LoanTerms | null;
+  /** Reference to a capitalized asset. Does not affect the asset's accounting. */
+  assetId?: string | null;
   payee: string;
   amountCents: number;
   dueDay: number; // 1-31
@@ -168,6 +198,7 @@ export interface BillPayment extends BaseRecord {
   note: string;
   previousNextDueAt: string | null;
   sequence: number;
+  loanSplit?: LoanSplit | null;
 }
 
 export interface ChoreAssignee extends BaseRecord {
@@ -246,7 +277,7 @@ export interface EntityMap {
 }
 
 export interface HouseholdSnapshot {
-  version: 3;
+  version: 4;
   exportedAt: string;
   household: Household;
   members: Member[];

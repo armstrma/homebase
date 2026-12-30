@@ -338,6 +338,18 @@ export class IndexedDbDataStore implements DataStore {
   }
 
   async softDelete<K extends EntityName>(entity: K, id: string): Promise<void> {
+    if (entity === 'assets') {
+      await this.transact(['assets', 'bills'], (tx) => {
+        const asset = tx.get('assets', id);
+        if (!asset) return;
+        const now = new Date().toISOString();
+        tx.put('assets', { ...asset, deletedAt: asset.deletedAt ?? now });
+        for (const bill of tx.list('bills', { includeDeleted: true })) {
+          if (bill.assetId === id) tx.put('bills', { ...bill, assetId: null });
+        }
+      });
+      return;
+    }
     const existing = await this.get(entity, id);
     if (!existing) return;
     const now = new Date().toISOString();
@@ -460,7 +472,7 @@ export class IndexedDbDataStore implements DataStore {
       );
       return structuredClone({
         ...entities,
-        version: 3,
+        version: 4,
         exportedAt: new Date().toISOString(),
         household,
       }) as unknown as HouseholdSnapshot;
@@ -469,7 +481,7 @@ export class IndexedDbDataStore implements DataStore {
     return new Promise((resolve, reject) => {
       const tx = db.transaction([META_STORE, ...ENTITY_NAMES], 'readonly');
       const snapshot: Record<string, unknown> = {
-        version: 3,
+        version: 4,
         exportedAt: new Date().toISOString(),
         household,
       };

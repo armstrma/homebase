@@ -1,5 +1,8 @@
 import type { HouseholdSnapshot } from '../types/models';
-import { addDays, todayIso } from './dates';
+import { addDays, addMonthsClamped, todayIso } from './dates';
+import type { LoanTerms } from '../types/models';
+import { createBaseRecord } from '../store/dataStore';
+import { calculatedPayment, initialLoanDue, summarizeLoan, type LoanBill } from './loans';
 import { parseSnapshot } from '../store/migrations';
 
 export function buildDemoSnapshot(householdId: string): HouseholdSnapshot {
@@ -13,6 +16,50 @@ export function buildDemoSnapshot(householdId: string): HouseholdSnapshot {
       task.supplyInventoryItemId = item.id;
       task.supplyQuantity = 1;
     }
+  }
+
+  const car = snapshot.assets.find((a) => a.name === 'Sample: Family SUV');
+  if (car) {
+    const today = todayIso();
+    const nextDue = addDays(today, 4);
+    // The example loan started 18 months before its next payment.
+    const firstPaymentDate = addMonthsClamped(nextDue, -18, Number(nextDue.slice(8, 10)));
+    const base = createBaseRecord(householdId);
+    const loan: LoanTerms = {
+      lender: 'Sample Credit Union',
+      principalCents: 2800000,
+      apr: 5.9,
+      termMonths: 72,
+      firstPaymentDate,
+      monthlyPaymentCents: calculatedPayment(2800000, 5.9, 72),
+      paymentOverridden: false,
+      extraPrincipalCents: 0,
+      balanceOverrideCents: null,
+      balanceAsOf: null,
+      startSequence: 0,
+      overrideSequence: 0,
+    };
+    const bill: LoanBill = {
+      ...base,
+      payee: 'Sample: SUV auto loan',
+      amountCents: loan.monthlyPaymentCents,
+      dueDay: Number(firstPaymentDate.slice(8, 10)),
+      recurrence: 'monthly',
+      nextDueAt: firstPaymentDate,
+      autopay: true,
+      category: 'Auto & Transport',
+      notes: 'Sample loan linked to the sample SUV for reference.',
+      type: 'loan',
+      loan,
+      assetId: car.id,
+    };
+    const previous = summarizeLoan(bill).remaining[17];
+    if (previous) {
+      loan.balanceOverrideCents = previous.balanceCents;
+      loan.balanceAsOf = previous.date;
+      bill.nextDueAt = initialLoanDue(loan);
+    }
+    snapshot.bills.push(bill);
   }
   return snapshot;
 }

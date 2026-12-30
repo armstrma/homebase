@@ -267,6 +267,7 @@ export interface Deletion {
   label: string;
   records: DeletionRecord[];
   clearedSupplies?: ClearedSupply[];
+  clearedAssetLinks?: { billId: string; assetId: string }[];
 }
 
 function recordLabel(record: object): string {
@@ -293,6 +294,16 @@ export function deleteWithHistory<K extends EntityName>(
 
   remove(entity, id);
 
+  const clearedAssetLinks: { billId: string; assetId: string }[] = [];
+  if (entity === 'assets') {
+    for (const bill of tx.list('bills', { includeDeleted: true })) {
+      if (bill.assetId === id) {
+        clearedAssetLinks.push({ billId: bill.id, assetId: id });
+        tx.put('bills', { ...bill, assetId: null });
+      }
+    }
+  }
+
   const clearedSupplies: ClearedSupply[] = [];
   if (entity === 'inventoryItems') {
     for (const line of openLines(tx, id)) remove('groceryItems', line.id);
@@ -316,7 +327,7 @@ export function deleteWithHistory<K extends EntityName>(
     }
   }
 
-  return { label: recordLabel(existing), records, clearedSupplies };
+  return { label: recordLabel(existing), records, clearedSupplies, ...(clearedAssetLinks.length ? { clearedAssetLinks } : {}) };
 }
 
 /** Clears checked grocery lines without changing inventory. */
@@ -347,6 +358,13 @@ export function restoreDeletion(tx: StoreTransaction, deletion: Deletion, today:
       }
     }
     tx.put(d.entity, { ...record, deletedAt: null });
+  }
+  for (const link of deletion.clearedAssetLinks ?? []) {
+    const asset = tx.get('assets', link.assetId);
+    const bill = tx.get('bills', link.billId);
+    if (asset && !asset.deletedAt && bill && !bill.assetId && bill.householdId === asset.householdId) {
+      tx.put('bills', { ...bill, assetId: asset.id });
+    }
   }
   for (const link of deletion.clearedSupplies ?? []) {
     const item = tx.get('inventoryItems', link.supplyInventoryItemId);
@@ -381,5 +399,6 @@ export function validateSupplyLink<T extends { supplyInventoryItemId?: string | 
 export function deletionEntities(entity: EntityName): EntityName[] {
   if (entity === 'inventoryItems') return [...RESTOCK_ENTITIES, 'upkeepTasks', 'chores'];
   if (entity === 'groceryItems') return RESTOCK_ENTITIES;
+  if (entity === 'assets') return ['assets', 'bills'];
   return [entity];
 }

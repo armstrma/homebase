@@ -2,7 +2,7 @@
 
 ## Migration checklist
 
-1. Create the tables for the current schema, version 3, including the version 2 and version 3 additions below.
+1. Create the tables for the current schema, version 4, including the version 2, version 3, and version 4 additions below.
 2. Resolve duplicates before creating the unique indexes: one open grocery line per inventory item, and one active chore assignment per chore and member.
 3. Keep monetary amounts as integer cents, calendar dates as `YYYY-MM-DD`, and timestamps as ISO 8601 UTC.
 4. Keep `sequence` and the `previous*` undo columns on `completions` and `bill_payments` as plain columns.
@@ -186,8 +186,44 @@ create table public.bills (
   notes text not null default '',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  deleted_at timestamptz
+  type text not null default 'regular' check (type in ('regular', 'loan')),
+  asset_id uuid references public.assets(id) on delete set null,
+  loan_lender text not null default '',
+  loan_principal_cents bigint,
+  loan_apr numeric,
+  loan_term_months integer,
+  loan_first_payment_date date,
+  loan_monthly_payment_cents bigint,
+  loan_payment_overridden boolean not null default false,
+  loan_extra_principal_cents bigint not null default 0,
+  loan_balance_override_cents bigint,
+  loan_balance_as_of date,
+  loan_start_sequence integer not null default 0,
+  loan_override_sequence integer not null default 0,
+  deleted_at timestamptz,
+  constraint bills_loan_terms check (coalesce(
+    (type = 'regular'
+      and loan_principal_cents is null and loan_apr is null and loan_term_months is null
+      and loan_first_payment_date is null and loan_monthly_payment_cents is null
+      and loan_balance_override_cents is null and loan_balance_as_of is null)
+    or
+    (type = 'loan' and recurrence = 'monthly'
+      and loan_principal_cents is not null and loan_principal_cents > 0
+      and loan_apr is not null and loan_apr between 0 and 1000
+      and loan_term_months is not null and loan_term_months between 1 and 1200
+      and loan_first_payment_date is not null
+      and loan_monthly_payment_cents is not null and loan_monthly_payment_cents > 0
+      and loan_extra_principal_cents >= 0
+      and loan_start_sequence >= 0 and loan_override_sequence >= 0
+      and (
+        (loan_balance_override_cents is null and loan_balance_as_of is null)
+        or (loan_balance_override_cents is not null and loan_balance_override_cents >= 0
+            and loan_balance_as_of is not null)
+      )),
+    false)
+  )
 );
+create index idx_bills_asset on public.bills (asset_id) where asset_id is not null;
 create index idx_bills_hh_due on public.bills (household_id, next_due_at) where deleted_at is null;
 
 -- 10. Completions (chore and maintenance history)
@@ -232,7 +268,16 @@ create table public.bill_payments (
   sequence integer not null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  deleted_at timestamptz
+  loan_principal_cents bigint,
+  loan_interest_cents bigint,
+  loan_balance_cents bigint,
+  deleted_at timestamptz,
+  constraint bill_payments_loan_split check (coalesce(
+    (loan_principal_cents is null and loan_interest_cents is null and loan_balance_cents is null)
+    or (loan_principal_cents is not null and loan_interest_cents is not null
+        and loan_interest_cents >= 0 and loan_balance_cents is not null and loan_balance_cents >= 0),
+    false)
+  )
 );
 create index idx_bill_payments_hh_paid on public.bill_payments (household_id, paid_at);
 create index idx_bill_payments_bill on public.bill_payments (bill_id);
@@ -339,7 +384,18 @@ create policy "Members can access chores"
 create policy "Members can access bills"
   on public.bills for all to authenticated
   using (public.is_household_member(household_id))
-  with check (public.is_household_member(household_id));
+  with check (
+    public.is_household_member(household_id)
+    and (
+      asset_id is null
+      or exists (
+        select 1 from public.assets a
+        where a.id = bills.asset_id
+          and a.household_id = bills.household_id
+          and a.deleted_at is null
+      )
+    )
+  );
 create policy "Members can access completions"
   on public.completions for all to authenticated
   using (public.is_household_member(household_id))
@@ -564,6 +620,123 @@ alter table public.assets
     check (disposed_date is null or disposed_date >= placed_in_service_date);
 ```
 
+## Schema version 4: loans and bill asset references
+
+IndexedDB version 4 upgrades `homebase_db_v1` in place. The localStorage fallback and imported version-1, version-2, and version-3 JSON backups use the same migration, including for soft-deleted bills. Existing bills become `regular`, with no loan terms and no linked asset. Version-1 through version-3 backups remain importable.
+
+- `bills.type` maps to `Bill.type`: `regular` (default) or `loan`. Loans always recur monthly.
+- The `bills.loan_*` columns map to the fields of `Bill.loan`. Regular bills have `loan = null` locally; write null for their loan term columns and reset the other loan columns to their defaults. Convert bigint values returned as strings to numbers in the adapter.
+- `loan_lender`, `loan_principal_cents`, `loan_apr`, `loan_term_months`, and `loan_first_payment_date` map to `lender`, `principalCents`, `apr`, `termMonths`, and `firstPaymentDate`. APR is an annual percentage.
+- `loan_monthly_payment_cents` and `loan_payment_overridden` map to `monthlyPaymentCents` and `paymentOverridden`. The monthly payment is calculated from principal, APR, and term unless overridden. `loan_extra_principal_cents` maps to `extraPrincipalCents`. `bills.amount_cents` stores the normal monthly payment plus extra principal.
+- `loan_balance_override_cents` and `loan_balance_as_of` map to `balanceOverrideCents` and `balanceAsOf`. They store principal remaining at the end of that date. The next installment is the first monthly due date after it.
+- `loan_start_sequence` and `loan_override_sequence` map to `startSequence` and `overrideSequence`. Payments at or before the applicable sequence do not reduce the starting or overridden balance.
+- `bill_payments.loan_principal_cents`, `loan_interest_cents`, and `loan_balance_cents` map to `BillPayment.loanSplit`. They record the split and resulting balance when the payment was made. Regular payments leave them null. The difference between an actual payment and the scheduled payment changes principal. Undo soft-deletes the payment and restores the previous due date in the same transaction.
+- Remaining balance, paid-off status, payoff date, interest totals, and amortization rows are derived in `src/lib/loans.ts`. Installments before a balance override are estimated from the original terms and identified as estimated. A paid-off loan generates no due dates.
+- `bills.asset_id` maps to `Bill.assetId` and is an optional reference on any bill. Hard deletion of an asset sets it to null and keeps the bill. Soft deletion clears the same links atomically with the trigger below. The link does not change asset cost, depreciation, or book value, and loan interest is not capitalized. Equity on the asset detail is derived as book value minus linked loan balances.
+
+### RLS for loans and linked bills
+
+The existing household-scoped RLS policies also cover the added columns. The bills policy further requires any linked asset to be active and in the same household, for both inserts and updates. The soft-delete trigger is `security invoker`, so clearing bill links is subject to the caller's RLS permissions. Delete or restore an asset and its bill links in one transaction. When undoing an asset deletion, restore the asset before restoring bill links. When importing a backup, import assets before bills.
+
+### Upgrade from version 3
+
+New databases use the current tables in section 1 and need only the functions and trigger after the upgrade block. Run this block only for an existing version-3 database:
+
+```sql
+begin;
+
+alter table public.bills
+  add column type text not null default 'regular' check (type in ('regular', 'loan')),
+  add column asset_id uuid references public.assets(id) on delete set null,
+  add column loan_lender text not null default '',
+  add column loan_principal_cents bigint,
+  add column loan_apr numeric,
+  add column loan_term_months integer,
+  add column loan_first_payment_date date,
+  add column loan_monthly_payment_cents bigint,
+  add column loan_payment_overridden boolean not null default false,
+  add column loan_extra_principal_cents bigint not null default 0,
+  add column loan_balance_override_cents bigint,
+  add column loan_balance_as_of date,
+  add column loan_start_sequence integer not null default 0,
+  add column loan_override_sequence integer not null default 0,
+  add constraint bills_loan_terms check (coalesce(
+    (type = 'regular'
+      and loan_principal_cents is null and loan_apr is null and loan_term_months is null
+      and loan_first_payment_date is null and loan_monthly_payment_cents is null
+      and loan_balance_override_cents is null and loan_balance_as_of is null)
+    or
+    (type = 'loan' and recurrence = 'monthly'
+      and loan_principal_cents is not null and loan_principal_cents > 0
+      and loan_apr is not null and loan_apr between 0 and 1000
+      and loan_term_months is not null and loan_term_months between 1 and 1200
+      and loan_first_payment_date is not null
+      and loan_monthly_payment_cents is not null and loan_monthly_payment_cents > 0
+      and loan_extra_principal_cents >= 0
+      and loan_start_sequence >= 0 and loan_override_sequence >= 0
+      and (
+        (loan_balance_override_cents is null and loan_balance_as_of is null)
+        or (loan_balance_override_cents is not null and loan_balance_override_cents >= 0
+            and loan_balance_as_of is not null)
+      )),
+    false));
+
+alter table public.bill_payments
+  add column loan_principal_cents bigint,
+  add column loan_interest_cents bigint,
+  add column loan_balance_cents bigint,
+  add constraint bill_payments_loan_split check (coalesce(
+    (loan_principal_cents is null and loan_interest_cents is null and loan_balance_cents is null)
+    or (loan_principal_cents is not null and loan_interest_cents is not null
+        and loan_interest_cents >= 0 and loan_balance_cents is not null and loan_balance_cents >= 0),
+    false));
+
+create index idx_bills_asset on public.bills (asset_id) where asset_id is not null;
+
+commit;
+```
+
+For both new and upgraded databases:
+
+```sql
+create or replace function public.clear_deleted_asset_bill_links()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  if old.deleted_at is null and new.deleted_at is not null then
+    update public.bills
+      set asset_id = null, updated_at = now()
+      where asset_id = new.id and household_id = new.household_id;
+  end if;
+  return new;
+end;
+$$;
+
+create trigger assets_clear_deleted_bill_links
+  after update of deleted_at on public.assets
+  for each row execute function public.clear_deleted_asset_bill_links();
+
+drop policy if exists "Members can access bills" on public.bills;
+create policy "Members can access bills"
+  on public.bills for all to authenticated
+  using (public.is_household_member(household_id))
+  with check (
+    public.is_household_member(household_id)
+    and (
+      asset_id is null
+      or exists (
+        select 1 from public.assets a
+        where a.id = bills.asset_id
+          and a.household_id = bills.household_id
+          and a.deleted_at is null
+      )
+    )
+  );
+```
+
 ## 2. Steps to Add `SupabaseDataStore` + Auth
 
 1. **Install the client**:
@@ -582,7 +755,7 @@ alter table public.assets
    - In `softDelete(entity, id)`, call `.from(table).update({ deleted_at: now, updated_at: now }).eq('id', id)`.
    - Implement `transact(entities, fn)` with a Postgres RPC function that runs in one database transaction, uses `security invoker` (so RLS still applies), and locks the affected household rows. Do not implement it as separate upsert requests.
    - Generate groceries, check or uncheck linked grocery lines, and delete inventory or restore a deletion must each commit the grocery and inventory writes together. Apply the same rules as `src/lib/restock.ts`.
-   - Completing a routine must write its completion, advance the routine, deduct any linked supply, and generate restock lines in one transaction. Paying a bill must write the payment and advance the bill together. Changing the date of a settled one-time bill must update the bill and its settling payment together. Undo reverses each action in one transaction. Apply `src/lib/activity.ts`. Deleting inventory must also clear supply links on chores and upkeep tasks.
+   - Completing a routine must write its completion, advance the routine, deduct any linked supply, and generate restock lines in one transaction. Paying a bill must write the payment and advance the bill together. Changing the date of a settled one-time bill must update the bill and its settling payment together. Undo reverses each action in one transaction. Apply `src/lib/activity.ts`. Deleting inventory must also clear supply links on chores and upkeep tasks. Deleting an asset must clear `bills.asset_id` and keep the bill; undoing the deletion restores links that have not since changed.
    - Map `completions.sourceId` to `chore_id` or `upkeep_task_id` according to `sourceType`. Import parent rows before child rows when restoring a backup.
    - In `subscribe(listener)`, attach a Supabase Realtime channel listening to `postgres_changes` filtered by `household_id=eq.${householdId}` and invoke `listener()`.
 4. **Add Auth & Household onboarding**:

@@ -21,7 +21,7 @@ export const ENTITY_NAMES: EntityName[] = [
 ];
 
 export const LEGACY_ENTITIES: EntityName[] = ENTITY_NAMES.slice(0, 8);
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 type Row = Record<string, any>;
 export type RawEntities = Partial<Record<EntityName, Row[]>>;
@@ -166,6 +166,18 @@ export function migrateToV3(input: RawEntities): RawEntities {
   };
 }
 
+export function migrateToV4(input: RawEntities): RawEntities {
+  return {
+    ...input,
+    bills: (input.bills ?? []).map((bill) => ({
+      ...bill,
+      type: 'regular',
+      loan: null,
+      assetId: null,
+    })),
+  };
+}
+
 function isDate(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const d = new Date(value + 'T00:00:00Z');
@@ -176,6 +188,7 @@ function isDate(value: unknown): value is string {
 export const migrations: Record<number, (data: RawEntities) => RawEntities> = {
   2: migrateToV2,
   3: migrateToV3,
+  4: migrateToV4,
 };
 
 export function upgradeEntities(data: RawEntities, fromVersion: number): RawEntities {
@@ -202,7 +215,7 @@ function validateRows(rows: unknown, name: string): asserts rows is Row[] {
 
 /** Validates and upgrades an imported backup without touching stored data. */
 export function parseSnapshot(input: unknown): HouseholdSnapshot {
-  if (!isObject(input) || (input.version !== 1 && input.version !== 2 && input.version !== 3) ||
+  if (!isObject(input) || (input.version !== 1 && input.version !== 2 && input.version !== 3 && input.version !== 4) ||
       !isObject(input.household) || !nonEmpty(input.household.id)) {
     return invalid('unsupported version or missing household.');
   }
@@ -255,7 +268,7 @@ export function parseSnapshot(input: unknown): HouseholdSnapshot {
   for (const asset of upgraded.assets ?? []) {
     if (typeof asset.placedInServiceDate !== 'string' ||
         (asset.placedInServiceDate !== asset.purchaseDate && !isDate(asset.placedInServiceDate)) ||
-        (snapshot.version === 3 && !isDate(asset.placedInServiceDate))) {
+        (snapshot.version >= 3 && !isDate(asset.placedInServiceDate))) {
       invalid('assets contains an invalid placed-in-service date.');
     }
     if (typeof asset.additionalCostCents !== 'number' ||
@@ -273,5 +286,56 @@ export function parseSnapshot(input: unknown): HouseholdSnapshot {
     }
   }
 
-  return { ...snapshot, ...upgraded, version: 3 } as unknown as HouseholdSnapshot;
+  const assetsById = new Map((upgraded.assets ?? []).map((a) => [a.id, a]));
+  const cents = (v: unknown, min = 0) =>
+    typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
+  upgraded.bills = (upgraded.bills ?? []).map((bill) => {
+    const type = bill.type ?? 'regular';
+    if (type !== 'regular' && type !== 'loan') invalid('bills contains an invalid bill type.');
+    if (type === 'loan') {
+      const l = bill.loan;
+      if (!isObject(l) || bill.recurrence !== 'monthly' ||
+          typeof l.lender !== 'string' ||
+          !cents(l.principalCents, 1) ||
+          typeof l.apr !== 'number' || !Number.isFinite(l.apr) || l.apr < 0 || l.apr > 1000 ||
+          !cents(l.termMonths, 1) || l.termMonths > 1200 ||
+          !isDate(l.firstPaymentDate) ||
+          !cents(l.monthlyPaymentCents, 1) ||
+          typeof l.paymentOverridden !== 'boolean' ||
+          !cents(l.extraPrincipalCents) ||
+          !cents(l.startSequence) || !cents(l.overrideSequence) ||
+          !isDate(bill.nextDueAt)) {
+        invalid('bills contains invalid loan terms.');
+      }
+      const hasBalance = l.balanceOverrideCents !== null;
+      if (hasBalance !== (l.balanceAsOf !== null) ||
+          (hasBalance && (!cents(l.balanceOverrideCents) || !isDate(l.balanceAsOf)))) {
+        invalid('bills contains an invalid loan balance.');
+      }
+    } else if (bill.loan !== undefined && bill.loan !== null) {
+      invalid('bills contains loan terms on a regular bill.');
+    }
+    const assetId = bill.assetId ?? null;
+    if (assetId !== null && !nonEmpty(assetId)) invalid('bills contains an invalid asset link.');
+    const asset = assetId ? assetsById.get(assetId) : null;
+    return {
+      ...bill,
+      type,
+      loan: type === 'loan' ? bill.loan : null,
+      assetId: asset && !asset.deletedAt && asset.householdId === bill.householdId ? assetId : null,
+    };
+  });
+  for (const p of upgraded.billPayments ?? []) {
+    const split = p.loanSplit;
+    if (split !== undefined && split !== null) {
+      if (!isObject(split) ||
+          !Number.isSafeInteger(split.principalCents) ||
+          !cents(split.interestCents) ||
+          !cents(split.balanceCents)) {
+        invalid('billPayments contains an invalid loan payment.');
+      }
+    }
+  }
+
+  return { ...snapshot, ...upgraded, version: 4 } as unknown as HouseholdSnapshot;
 }

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { completionsOf } from '../lib/activity';
+import { LinkedBills } from '../components/LoanDetails';
 import { useHomebase } from '../store/HomebaseContext';
 import { formatQty } from '../lib/format';
 import { useFocusedRecord } from '../lib/navigation';
@@ -446,6 +447,8 @@ export const StuffView: React.FC = () => {
                           <span className="num">{formatCurrency(dep.monthlyDepreciationCents)}/mo</span>
                         </div>
                         {asset.notes && <p style={{ margin: '0 0 8px' }}>{asset.notes}</p>}
+
+                        <LinkedBills asset={asset} bookValueCents={dep.currentBookValueCents} />
 
                         <div className="depreciation-heading">
                           <div className="depreciation-note">

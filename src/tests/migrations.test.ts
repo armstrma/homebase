@@ -11,7 +11,7 @@ describe('snapshot migrations', () => {
     const before = structuredClone(raw);
     const result = parseSnapshot(raw);
     expect(raw).toEqual(before);
-    expect(result.version).toBe(3);
+    expect(result.version).toBe(4);
     for (const name of LEGACY_ENTITIES) expect(result[name]).toHaveLength(current[name].length);
     expect(result.completions).toHaveLength(2);
     expect(result.billPayments).toHaveLength(1);
@@ -49,7 +49,7 @@ describe('snapshot migrations', () => {
     raw.assets[0].additionalCostCents = 2500;
     raw.assets[0].disposedDate = '2026-06-01';
     const result = parseSnapshot(raw);
-    expect(result.version).toBe(3);
+    expect(result.version).toBe(4);
     for (const name of ENTITY_NAMES) expect(result[name]).toHaveLength(current[name].length);
     expect(result.completions).toEqual(current.completions);
     expect(result.billPayments).toEqual(current.billPayments);
@@ -69,12 +69,12 @@ describe('snapshot migrations', () => {
     memory.storage.setItem('homebase_fallback_v1', JSON.stringify(fallbackData(raw)));
     const store = new IndexedDbDataStore();
     const exported = await store.exportSnapshot();
-    expect(exported.version).toBe(3);
+    expect(exported.version).toBe(4);
     expect(exported.assets[0]).toMatchObject({
       placedInServiceDate: raw.assets[0].purchaseDate, additionalCostCents: 0, disposedDate: null,
     });
     const stored = JSON.parse(memory.storage.getItem('homebase_fallback_v1')!);
-    expect(stored.version).toBe(3);
+    expect(stored.version).toBe(4);
     if (version === 1) {
       expect(exported.completions).toHaveLength(2);
       expect(exported.billPayments).toHaveLength(1);

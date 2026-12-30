@@ -9,6 +9,7 @@ import {
   todayIso,
 } from '../lib/dates';
 import { buildIcsExport, triggerDownload } from '../lib/ics';
+import { dueAmount, isLoan } from '../lib/loans';
 import {
   CALENDAR_KINDS,
   PROJECTION_DAYS,
@@ -170,7 +171,8 @@ export const CalendarView: React.FC = () => {
     const ics = buildIcsExport({
       householdName: household?.name ?? 'Homebase',
       events: calendarEvents.filter((e) => visible('event', e.id)),
-      bills: bills.filter((b) => visible('bill', b.id)),
+      bills: bills.filter((b) => visible('bill', b.id))
+        .map((b) => isLoan(b) ? { ...b, amountCents: dueAmount(b, billPayments) } : b),
       upkeepTasks: upkeepTasks.filter((t) => visible('upkeep', t.id)),
       chores: chores.filter((c) => visible('chore', c.id)),
       inventoryItems: inventoryItems.filter((i) => visible('purchase', i.id)),

@@ -92,7 +92,8 @@ describe('failed form saves', () => {
           ? { id: bill.id, ...billChanges(bill) }
           : billChanges(bill));
       await expect(promise).rejects.toBe(failure);
-      expect(mode === 'upkeep' ? stub.transact : stub.upsert).toHaveBeenCalledTimes(1);
+      expect(stub.transact).toHaveBeenCalledTimes(1);
+      expect(stub.upsert).not.toHaveBeenCalled();
       const label = mode === 'upkeep' ? 'upkeep task' : 'bill';
       expect(hooks.states).toContain('Could not save the ' + label + '. Your changes are still in the form. Try again.');
       expect(await stored(backing)).toEqual(before);

@@ -12,7 +12,8 @@ import type {
   UpkeepTask,
 } from '../types/models';
 import { addDays, addMonthsClamped, diffDays, formatBillCadence, formatCadence, formatCurrency, formatInterval, formatTimeRange, todayIso } from './dates';
-import { assigneesOf, settlementOf } from './activity';
+import { assigneesOf, isClosedBill } from './activity';
+import { dueAmount, isLoan, summarizeLoan } from './loans';
 import { formatQty } from './format';
 
 export type CalItemKind = 'event' | 'bill' | 'upkeep' | 'chore' | 'purchase' | 'warranty';
@@ -158,9 +159,9 @@ export function buildCalendarEntries(data: CalendarData, range?: CalendarRange, 
     add('event', ev.id, ev.date, ev.title, [time, who], ev.memberId, ev);
   }
   for (const b of data.bills) {
-    if (settlementOf(b, data.billPayments)) continue;
+    if (isClosedBill(b, data.billPayments)) continue;
     add('bill', b.id, b.nextDueAt, b.payee,
-      [formatCurrency(b.amountCents), b.autopay ? 'Autopay' : '']);
+      [formatCurrency(dueAmount(b, data.billPayments)), b.autopay ? 'Autopay' : '']);
   }
   const assetsById = new Map(data.assets.map((a) => [a.id, a]));
   const disposalOf = (task: UpkeepTask) => task.assetId ? assetsById.get(task.assetId)?.disposedDate ?? null : null;
@@ -226,6 +227,17 @@ export function buildCalendarEntries(data: CalendarData, range?: CalendarRange, 
 
     for (const b of data.bills) {
       if (b.recurrence === 'one-time') continue;
+      if (isLoan(b)) {
+        const remaining = new Map(
+          summarizeLoan(b, data.billPayments ?? [], today).remaining.map((row) => [row.date, row])
+        );
+        project('bill', b.id, { unit: 'months', value: 1, preferredDay: b.dueDay },
+          (_index, _current, date) => {
+            const row = remaining.get(date);
+            return row ? { details: [formatCurrency(row.paymentCents), b.autopay ? 'Autopay' : ''].filter(Boolean) } : null;
+          });
+        continue;
+      }
       project('bill', b.id, {
         unit: 'months',
         value: b.recurrence === 'monthly' ? 1 : b.recurrence === 'quarterly' ? 3 : 12,

@@ -14,10 +14,14 @@ import {
 } from '../lib/dates';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
-import { paymentsOf, settlementOf } from '../lib/activity';
+import { isClosedBill, paymentsOf, settlementOf } from '../lib/activity';
+import { dueAmount, initialLoanDue, isLoan, loanState, scheduledInstallment, splitLoanPayment } from '../lib/loans';
+import { LoanFields, loanFormOf, newLoanForm, readLoanForm, type LoanFormState } from '../components/LoanFields';
+import { LoanDetails } from '../components/LoanDetails';
+import type { LoanTerms } from '../types/models';
 
 export const BillsView: React.FC = () => {
-  const { bills, billPayments, saveRecord, updateBill, deleteRecord, markBillPaid } = useHomebase();
+  const { bills, billPayments, assets, saveRecord, updateBill, deleteRecord, markBillPaid } = useHomebase();
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Bill | null>(null);
@@ -29,6 +33,11 @@ export const BillsView: React.FC = () => {
   const [autopay, setAutopay] = useState(false);
   const [category, setCategory] = useState<string>(BILL_CATEGORIES[0]);
   const [notes, setNotes] = useState('');
+  const [billType, setBillType] = useState<'regular' | 'loan'>('regular');
+  const [loanForm, setLoanForm] = useState<LoanFormState>(newLoanForm);
+  const [assetId, setAssetId] = useState('');
+  const [loanError, setLoanError] = useState<{ field: string; error: string } | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
 
   const [payModalBill, setPayModalBill] = useState<Bill | null>(null);
   const [payAmountInput, setPayAmountInput] = useState('');
@@ -42,11 +51,11 @@ export const BillsView: React.FC = () => {
   );
 
   const activeBills = useMemo(
-    () => sorted.filter((b) => !settlementOf(b, billPayments)),
+    () => sorted.filter((b) => !isClosedBill(b, billPayments)),
     [sorted, billPayments]
   );
   const paidBills = useMemo(
-    () => sorted.filter((b) => Boolean(settlementOf(b, billPayments))),
+    () => sorted.filter((b) => isClosedBill(b, billPayments)),
     [sorted, billPayments]
   );
 
@@ -74,6 +83,10 @@ export const BillsView: React.FC = () => {
     setAutopay(false);
     setCategory(BILL_CATEGORIES[1]);
     setNotes('');
+    setBillType('regular');
+    setLoanForm(newLoanForm());
+    setAssetId('');
+    setLoanError(null);
     setModalOpen(true);
   };
 
@@ -87,6 +100,10 @@ export const BillsView: React.FC = () => {
     setAutopay(bill.autopay);
     setCategory(bill.category);
     setNotes(bill.notes);
+    setBillType(isLoan(bill) ? 'loan' : 'regular');
+    setLoanForm(loanFormOf(bill));
+    setAssetId(bill.assetId ?? '');
+    setLoanError(null);
     setModalOpen(true);
   };
 
@@ -94,15 +111,28 @@ export const BillsView: React.FC = () => {
     e.preventDefault();
     if (!payee.trim()) return;
     const clampedDay = Math.min(31, Math.max(1, Number(dueDay) || 1));
+    let loan: LoanTerms | null = null;
+    if (billType === 'loan') {
+      const result = readLoanForm(loanForm, editing, billPayments);
+      if (!result.ok) {
+        setLoanError({ field: result.field, error: result.error });
+        window.setTimeout(() => document.getElementById(result.field)?.focus(), 0);
+        return;
+      }
+      loan = result.loan;
+    }
     const data = {
       payee: payee.trim(),
-      amountCents: parseDollarsToCents(amountInput),
-      dueDay: clampedDay,
-      recurrence,
-      nextDueAt,
+      amountCents: loan ? loan.monthlyPaymentCents + loan.extraPrincipalCents : parseDollarsToCents(amountInput),
+      dueDay: loan ? Number(loan.firstPaymentDate.slice(8, 10)) : clampedDay,
+      recurrence: loan ? 'monthly' as const : recurrence,
+      nextDueAt: loan ? initialLoanDue(loan) : nextDueAt,
       autopay,
       category,
       notes: notes.trim(),
+      type: billType,
+      loan,
+      assetId: assetId || null,
     };
     try {
       if (editing) await updateBill(editing.id, data);
@@ -116,33 +146,72 @@ export const BillsView: React.FC = () => {
   const handlePaySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!payModalBill) return;
+    if (isLoan(payModalBill) && paymentError) return;
     await markBillPaid(payModalBill, parseDollarsToCents(payAmountInput), payNote, payDate);
     setPayModalBill(null);
   };
 
-  useFocusedRecord(['bill'], bills, openEdit);
+  useFocusedRecord(['bill'], bills, (bill) => {
+    if (!isLoan(bill)) {
+      openEdit(bill);
+      return;
+    }
+    setDetailId(bill.id);
+    window.setTimeout(() => {
+      const el = document.getElementById('bill-' + bill.id);
+      const parent = el?.closest('details');
+      if (parent) parent.open = true;
+      el?.scrollIntoView({ block: 'start' });
+    }, 0);
+  });
+
+  const currentPayBill = payModalBill ? bills.find((b) => b.id === payModalBill.id) ?? payModalBill : null;
+  let paymentSplit: ReturnType<typeof splitLoanPayment> | null = null;
+  let paymentError = '';
+  let paymentPayoff = 0;
+  if (currentPayBill && isLoan(currentPayBill)) {
+    const { balanceCents } = loanState(currentPayBill, billPayments);
+    try {
+      paymentPayoff = balanceCents + scheduledInstallment(currentPayBill.loan, balanceCents, currentPayBill.nextDueAt).interestCents;
+      paymentSplit = splitLoanPayment(
+        currentPayBill.loan, balanceCents, currentPayBill.nextDueAt,
+        payAmountInput.trim() === '' ? NaN : Math.round(Number(payAmountInput) * 100)
+      );
+    } catch (error) {
+      paymentError = error instanceof Error ? error.message : 'Enter a valid payment.';
+      if (Number(payAmountInput) * 100 > paymentPayoff + 0.5) {
+        paymentError = 'Enter no more than ' + formatCurrency(paymentPayoff) + ', the remaining balance plus interest.';
+      }
+    }
+  }
 
   const renderBill = (bill: Bill) => {
     const due = formatRelativeDue(bill.nextDueAt);
     const settled = settlementOf(bill, billPayments);
+    const closed = isClosedBill(bill, billPayments);
+    const loan = isLoan(bill) ? bill : null;
+    const linkedAsset = bill.assetId ? assets.find((a) => a.id === bill.assetId && !a.deletedAt) : undefined;
     const expanded = expandedId === bill.id;
     const payments = paymentsOf(bill.id, billPayments);
     return (
-      <div className="list-row" key={bill.id} style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+      <div className="list-row" id={'bill-' + bill.id} key={bill.id} style={{ flexDirection: 'column', alignItems: 'stretch' }}>
         <div className="split-row" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start' }}>
           <div className="list-row-main">
             <div className="list-row-title">{bill.payee}</div>
             <div className="list-row-meta">
               <span className="num" style={{ color: 'var(--text)', fontWeight: 600 }}>
-                {formatCurrency(bill.amountCents)}
+                {formatCurrency(closed ? bill.amountCents : dueAmount(bill, billPayments))}
               </span>
-              <span>{formatBillCadence(bill.recurrence)}</span>
-              {settled ? <span className="num">Paid {formatShortDate(settled.paidAt)}</span> : <span className={`num status-${due.status}`}>{due.label}</span>}
+              <span>{loan ? 'Loan, every month' : formatBillCadence(bill.recurrence)}</span>
+              {closed
+                ? <span className="num">{loan ? 'Paid off' : 'Paid'}{settled ? ' ' + formatShortDate(settled.paidAt) : ''}</span>
+                : <span className={`num status-${due.status}`}>{due.label}</span>}
+              {linkedAsset && !loan && <span>{linkedAsset.name}</span>}
               {bill.autopay && <span>Autopay</span>}
             </div>
           </div>
           <div className="list-row-actions">
-            {settled ? (
+            {closed ? (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
@@ -156,13 +225,24 @@ export const BillsView: React.FC = () => {
               className="btn btn-sm"
               onClick={() => {
                 setPayModalBill(bill);
-                setPayAmountInput((bill.amountCents / 100).toFixed(2));
+                setPayAmountInput((dueAmount(bill, billPayments) / 100).toFixed(2));
                 setPayDate(todayIso());
                 setPayNote(bill.autopay ? 'Autopay' : '');
               }}
             >
               Mark paid
             </button>
+            )}
+            {loan && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-expanded={detailId === bill.id}
+                aria-controls={detailId === bill.id ? 'loan-detail-' + bill.id : undefined}
+                onClick={() => setDetailId(detailId === bill.id ? null : bill.id)}
+              >
+                {detailId === bill.id ? 'Hide details' : 'Details'}
+              </button>
             )}
             {payments.length > 0 && (
               <button
@@ -199,11 +279,21 @@ export const BillsView: React.FC = () => {
                   <div className="list-row" key={p.id} style={{ padding: '4px 0' }}>
                     <span className="num">{formatShortDate(p.paidAt)}</span>
                     <span className="num">{formatCurrency(p.amountCents)}</span>
-                    <span className="muted">{p.note || 'Paid'}</span>
+                    {p.loanSplit && (
+                    <span className="muted num">
+                      Principal {formatCurrency(p.loanSplit.principalCents)}, interest {formatCurrency(p.loanSplit.interestCents)}
+                    </span>
+                  )}
+                  <span className="muted">{p.note || (p.loanSplit ? '' : 'Paid')}</span>
                   </div>
                 ))}
               </div>
             )}
+          </div>
+        )}
+        {loan && detailId === bill.id && (
+          <div className="detail-box" id={'loan-detail-' + bill.id}>
+            <LoanDetails bill={loan} />
           </div>
         )}
       </div>
@@ -237,7 +327,7 @@ export const BillsView: React.FC = () => {
       )}
 
       {paidBills.length > 0 && (
-        <details className="paid-bills">
+        <details className="paid-bills" open={paidBills.some((bill) => bill.id === detailId) || undefined}>
           <summary>Paid ({paidBills.length})</summary>
           <div className="list">{paidBills.map(renderBill)}</div>
         </details>
@@ -258,6 +348,22 @@ export const BillsView: React.FC = () => {
         onClose={() => setModalOpen(false)}
       >
         <form onSubmit={(e) => void handleSave(e)} className="form-grid">
+          <fieldset className="bill-type">
+            <legend>Bill type</legend>
+            {(['regular', 'loan'] as const).map((type) => (
+              <label key={type} className="checkbox-row">
+                <input type="radio" name="bill-type" value={type} checked={billType === type}
+                  onChange={() => {
+                    setBillType(type);
+                    setLoanError(null);
+                    if (type === 'regular' && editing && isLoan(editing) && !amountInput) {
+                      setAmountInput((editing.amountCents / 100).toFixed(2));
+                    }
+                  }} />
+                <span>{type === 'regular' ? 'Regular' : 'Loan'}</span>
+              </label>
+            ))}
+          </fieldset>
           <div className="field">
             <label htmlFor="bill-payee">Payee</label>
             <input
@@ -269,6 +375,19 @@ export const BillsView: React.FC = () => {
               placeholder="e.g. Southern California Edison"
             />
           </div>
+          {billType === 'loan' && (
+            <>
+              <LoanFields value={loanForm} onChange={(value) => { setLoanForm(value); setLoanError(null); }} error={loanError} />
+              <div className="field">
+                <label htmlFor="loan-cat">Category</label>
+                <select id="loan-cat" className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
+                  {BILL_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+            </>
+          )}
+          {billType === 'regular' && (
+            <>
           <div className="form-grid form-grid-2">
             <div className="field">
               <label htmlFor="bill-amt">Amount (USD)</label>
@@ -346,6 +465,21 @@ export const BillsView: React.FC = () => {
               onChange={(e) => setNextDueAt(e.target.value)}
             />
           </div>
+            </>
+          )}
+          <div className="field">
+            <label htmlFor="bill-asset">Linked asset (optional)</label>
+            <select id="bill-asset" className="select" value={assets.some((a) => a.id === assetId && !a.deletedAt) ? assetId : ''}
+              onChange={(e) => setAssetId(e.target.value)} aria-describedby="bill-asset-note">
+              <option value="">None</option>
+              {assets.filter((a) => !a.deletedAt).map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}{a.disposedDate && a.disposedDate <= todayIso() ? ' (disposed)' : ''}
+                </option>
+              ))}
+            </select>
+            {assetId && <p className="loan-note" id="bill-asset-note">For reference only. The asset's cost and depreciation do not change.</p>}
+          </div>
           <label className="checkbox-row">
             <input
               type="checkbox"
@@ -420,6 +554,17 @@ export const BillsView: React.FC = () => {
               />
             </div>
           </div>
+          {currentPayBill && isLoan(currentPayBill) && (
+            paymentError
+              ? <p className="form-error" role="alert">{paymentError}</p>
+              : paymentSplit && (
+                <div className="list-row-meta num">
+                  <span>Principal {formatCurrency(paymentSplit.principalCents)}</span>
+                  <span>Interest {formatCurrency(paymentSplit.interestCents)}</span>
+                  <span>Balance after payment {formatCurrency(paymentSplit.balanceCents)}</span>
+                </div>
+              )
+          )}
           <div className="field">
             <label htmlFor="pay-note">Note (optional)</label>
             <input
