@@ -171,6 +171,11 @@ function ReserveAnswer() {
   }
 
   const count = study.assetCount;
+  const dueRows = study.rows.filter((r) => r.dueNow);
+  const dueAssets =
+    dueRows.length +
+    (dueRows.length === 1 ? ' asset past its useful life' : ' assets past their useful life') +
+    ' (' + dueRows.map((r) => r.asset.name).join(', ') + ')';
   const hasLoans = study.rows.some((r) => r.loanBalanceCents !== null);
   const currentYear = Number(today.slice(0, 4));
 
@@ -184,11 +189,15 @@ function ReserveAnswer() {
         </p>
         <p className="num">Fully funded reserve today: {formatWholeCurrency(study.fullyFundedCents)}.</p>
         <p className="num">
-          Set aside {formatWholeCurrency(study.monthlyContributionCents)}/month ({formatWholeCurrency(study.annualContributionCents)}/year) to replace them on schedule.
+          Set aside {formatWholeCurrency(study.monthlyContributionCents)}/month for future replacements.
         </p>
-        {study.dueNowCents > 0 && (
+        {dueRows.length > 0 && (
           <p className="num">
-            {formatWholeCurrency(study.dueNowCents)} of that is due now for {study.rows.filter((r) => r.dueNow).length === 1 ? 'an asset' : 'assets'} past useful life.
+            {study.balanceCents !== null && study.dueNowCents === 0
+              ? 'Your reserve balance covers the ' +
+                formatWholeCurrency(dueRows.reduce((sum, r) => sum + r.replacementCostCents, 0)) +
+                ' due now for ' + dueAssets + '.'
+              : formatWholeCurrency(study.dueNowCents) + ' is due now for ' + dueAssets + '.'}
           </p>
         )}
         {study.balanceCents !== null && (
@@ -318,7 +327,7 @@ function ReserveAnswer() {
                     {r.replacementOverridden && <span className="reserve-due">Entered</span>}
                   </td>
                   <td className="num align-right">{r.replacementYear}</td>
-                  <td className="num align-right">{formatCurrency(r.monthlyContributionCents)}</td>
+                  <td className="num align-right">{r.dueNow ? 'Due now' : formatCurrency(r.monthlyContributionCents)}</td>
                   {hasLoans && <td className="num align-right">{r.loanBalanceCents === null ? '—' : formatCurrency(r.loanBalanceCents)}</td>}
                   {hasLoans && <td className="num align-right">{r.equityCents === null ? '—' : formatCurrency(r.equityCents)}</td>}
                 </tr>
@@ -337,6 +346,20 @@ function ReserveAnswer() {
                 {hasLoans && <td />}
                 {hasLoans && <td />}
               </tr>
+              {dueRows.length > 0 && (
+                <tr>
+                  <td>Due now total</td>
+                  <td />
+                  <td />
+                  <td />
+                  <td />
+                  <td />
+                  <td />
+                  <td className="num align-right">{formatCurrency(study.dueNowCents)}</td>
+                  {hasLoans && <td />}
+                  {hasLoans && <td />}
+                </tr>
+              )}
             </tfoot>
           </table>
         </div>
@@ -351,8 +374,9 @@ function ReserveAnswer() {
           <li>Age counts from the placed-in-service month, which counts as the first month, the same way depreciation counts months.</li>
           <li>Replacement cost is the original cost, including additional costs, raised by {study.inflationPercent}% a year until the replacement year. An entered replacement cost replaces that estimate.</li>
           <li>The fully funded reserve is each replacement cost times the share of its useful life already used.</li>
-          <li>The monthly amount is a straight-line sinking fund: replacement cost minus the allocated reserve, divided by the months left. A recorded balance is allocated in proportion to each fully funded amount.</li>
-          <li>Assets past their useful life are due now, and their full remaining cost counts toward this month.</li>
+          <li>The monthly and annual set-aside include only assets with useful life remaining. The monthly amount is a straight-line sinking fund: replacement cost minus the allocated reserve, divided by the months left. The annual amount is twelve times the monthly amount.</li>
+          <li>Assets with no useful life remaining need a one-time amount now: the replacement cost minus the allocated reserve.</li>
+          <li>A recorded balance is allocated first to assets that are due now. Any remainder is shared among future replacements in proportion to each asset's fully funded amount. No asset receives more than its replacement cost.</li>
           <li>Book value is cost minus straight-line depreciation. It is not market value.</li>
         </ul>
       </section>

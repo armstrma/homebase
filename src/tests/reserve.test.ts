@@ -86,7 +86,9 @@ describe('maintenance reserve study', () => {
     expect(row.replacementYear).toBe(2026);
     expect(row.inflationYears).toBe(14);
     expect(row.replacementCostCents).toBe(Math.round(100000 * Math.pow(1.03, 14)));
-    expect(row.monthlyContributionCents).toBe(row.replacementCostCents);
+    expect(row.monthlyContributionCents).toBe(0);
+    expect(study.monthlyContributionCents).toBe(0);
+    expect(study.annualContributionCents).toBe(0);
     expect(row.fullyFundedCents).toBe(row.replacementCostCents);
     expect(study.dueNowCents).toBe(row.replacementCostCents);
     expect(study.timeline[0].year).toBe(2026);
@@ -98,7 +100,7 @@ describe('maintenance reserve study', () => {
     expect(row.ageMonths).toBe(120);
     expect(row.remainingMonths).toBe(0);
     expect(row.dueNow).toBe(true);
-    expect(Number.isFinite(row.monthlyContributionCents)).toBe(true);
+    expect(row.monthlyContributionCents).toBe(0);
   });
 
   it('computes funded percent and shortfall or surplus from the reserve balance', () => {
@@ -130,6 +132,106 @@ describe('maintenance reserve study', () => {
     const oldRow = study.rows.find((r) => r.asset.id === old.id)!;
     const youngRow = study.rows.find((r) => r.asset.id === young.id)!;
     expect(oldRow.allocatedCents).toBeGreaterThan(youngRow.allocatedCents);
+  });
+
+  describe('due-now and future replacements', () => {
+    // Future assets: 61 of 120 months used, 59 months left.
+    function mixed() {
+      const dueA = asset({ name: 'Due A', placedInServiceDate: '2012-06-01', usefulLifeYears: 10, replacementCostCents: 100000 });
+      const dueB = asset({ name: 'Due B', placedInServiceDate: '2010-06-01', usefulLifeYears: 10, replacementCostCents: 50000 });
+      const futureA = asset({ name: 'Future A', replacementCostCents: 120000 });
+      const futureB = asset({ name: 'Future B', replacementCostCents: 240000 });
+      const assets = [futureA, dueA, futureB, dueB];
+      const run = (balanceCents?: number | null) => {
+        const study = computeReserveStudy(assets, { asOfIso: ASOF, balanceCents });
+        const row = (a: Asset) => study.rows.find((r) => r.asset.id === a.id)!;
+        return { study, dueA: row(dueA), dueB: row(dueB), futureA: row(futureA), futureB: row(futureB) };
+      };
+      return { assets, run };
+    }
+
+    it('reports due-now assets as a one-time amount separate from monthly and annual set-asides', () => {
+      const { study, dueA, dueB, futureA, futureB } = mixed().run();
+      expect(study.dueNowCents).toBe(150000);
+      expect(dueA.monthlyContributionCents).toBe(0);
+      expect(dueB.monthlyContributionCents).toBe(0);
+      expect(futureA.monthlyContributionCents).toBe(Math.round(120000 / 59));
+      expect(futureB.monthlyContributionCents).toBe(Math.round(240000 / 59));
+      expect(study.monthlyContributionCents).toBe(futureA.monthlyContributionCents + futureB.monthlyContributionCents);
+      expect(study.annualContributionCents).toBe(study.monthlyContributionCents * 12);
+    });
+
+    it('moves an asset from the monthly set-aside to due now when its remaining life ends', () => {
+      // In service Jan 2017, 10-year life: Nov 2026 has one month left.
+      const a = asset({ placedInServiceDate: '2017-01-20', replacementCostCents: 60000 });
+      const before = computeReserveStudy([a], { asOfIso: '2026-11-30' });
+      expect(before.dueNowCents).toBe(0);
+      expect(before.monthlyContributionCents).toBe(60000);
+      expect(before.annualContributionCents).toBe(720000);
+      const after = computeReserveStudy([a], { asOfIso: ASOF });
+      expect(after.dueNowCents).toBe(60000);
+      expect(after.monthlyContributionCents).toBe(0);
+      expect(after.annualContributionCents).toBe(0);
+    });
+
+    it('allocates a partial balance only to due-now assets', () => {
+      const { study, dueA, dueB, futureA, futureB } = mixed().run(60001);
+      expect(dueA.allocatedCents + dueB.allocatedCents).toBe(60001);
+      expect(dueA.allocatedCents).toBe(40001);
+      expect(dueB.allocatedCents).toBe(20000);
+      expect(futureA.allocatedCents).toBe(0);
+      expect(futureB.allocatedCents).toBe(0);
+      expect(study.dueNowCents).toBe(150000 - 60001);
+    });
+
+    it('covers all due-now assets when the balance equals their cost', () => {
+      const { study, dueA, dueB, futureA, futureB } = mixed().run(150000);
+      expect(dueA.allocatedCents).toBe(100000);
+      expect(dueB.allocatedCents).toBe(50000);
+      expect(study.dueNowCents).toBe(0);
+      expect(futureA.allocatedCents + futureB.allocatedCents).toBe(0);
+    });
+
+    it('shares only the remainder across future assets in proportion to fully funded amounts', () => {
+      const { study, dueA, dueB, futureA, futureB } = mixed().run(150000 + 59001);
+      expect(dueA.allocatedCents).toBe(100000);
+      expect(dueB.allocatedCents).toBe(50000);
+      expect(study.dueNowCents).toBe(0);
+      expect(futureA.allocatedCents + futureB.allocatedCents).toBe(59001);
+      expect(Math.abs(futureA.allocatedCents - 59001 / 3)).toBeLessThanOrEqual(1);
+      expect(Math.abs(futureB.allocatedCents - (59001 * 2) / 3)).toBeLessThanOrEqual(1);
+      expect(futureA.monthlyContributionCents).toBe(Math.round((120000 - futureA.allocatedCents) / 59));
+      expect(futureB.monthlyContributionCents).toBe(Math.round((240000 - futureB.allocatedCents) / 59));
+      expect(study.monthlyContributionCents).toBe(futureA.monthlyContributionCents + futureB.monthlyContributionCents);
+      expect(study.annualContributionCents).toBe(study.monthlyContributionCents * 12);
+    });
+
+    it('caps allocations at replacement cost when the balance exceeds every asset', () => {
+      const { study } = mixed().run(1000000);
+      for (const r of study.rows) {
+        expect(r.allocatedCents).toBe(r.replacementCostCents);
+        expect(r.toFundCents).toBe(0);
+      }
+      expect(study.dueNowCents).toBe(0);
+      expect(study.monthlyContributionCents).toBe(0);
+    });
+
+    it('treats a zero balance like no recorded balance for allocation', () => {
+      const none = mixed().run(null).study;
+      const zero = mixed().run(0).study;
+      expect(zero.dueNowCents).toBe(none.dueNowCents);
+      expect(zero.monthlyContributionCents).toBe(none.monthlyContributionCents);
+      expect(zero.rows.every((r) => r.allocatedCents === 0)).toBe(true);
+    });
+
+    it('exports the one-time due-now amount separately from monthly contributions', () => {
+      const a = asset({ placedInServiceDate: '2012-06-01', replacementCostCents: 100000 });
+      const csv = reserveCsv(computeReserveStudy([a], { asOfIso: ASOF, balanceCents: 25000 }));
+      const [header, line] = csv.trim().split('\r\n').map((l) => l.split(','));
+      expect(line[header.indexOf('Monthly contribution (USD)')]).toBe('0.00');
+      expect(line[header.indexOf('Due now (USD)')]).toBe('750.00');
+      expect(line[header.indexOf('Status')]).toBe('Due now');
+    });
   });
 
   it('leaves excluded, disposed, and deleted assets out', () => {

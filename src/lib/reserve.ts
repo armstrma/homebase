@@ -60,6 +60,7 @@ export interface ReserveStudy {
   fullyFundedCents: number;
   monthlyContributionCents: number;
   annualContributionCents: number;
+  /** One-time replacement cost of due-now assets, less the reserve allocated to them. */
   dueNowCents: number;
   balanceCents: number | null;
   fundedPercent: number | null;
@@ -85,6 +86,38 @@ export function formatAge(months: number): string {
   if (years > 0) parts.push(years + (years === 1 ? ' yr' : ' yrs'));
   if (rest > 0 || years === 0) parts.push(rest + ' mo');
   return parts.join(' ');
+}
+
+// Spread a balance across assets in proportion to each fully funded amount.
+// Returns the amount allocated; any excess stays unallocated once every asset is covered.
+function allocateReserve(rows: ReserveAssetRow[], balanceCents: number): number {
+  if (balanceCents <= 0 || rows.length === 0) return 0;
+  const fullyFunded = rows.reduce((sum, r) => sum + r.fullyFundedCents, 0);
+  const weights = fullyFunded > 0
+    ? rows.map((r) => r.fullyFundedCents)
+    : rows.map((r) => r.replacementCostCents);
+  const weightTotal = weights.reduce((a, b) => a + b, 0);
+  let assigned = 0;
+  rows.forEach((r, i) => {
+    const share = weightTotal > 0
+      ? Math.floor((balanceCents * weights[i]) / weightTotal)
+      : Math.floor(balanceCents / rows.length);
+    r.allocatedCents = Math.min(r.replacementCostCents, share);
+    assigned += r.allocatedCents;
+  });
+  // Hand out rounding remainders and anything capped, one cent at a time.
+  let leftover = balanceCents - assigned;
+  for (let pass = 0; pass < 2 && leftover > 0; pass++) {
+    for (const r of rows) {
+      if (leftover <= 0) break;
+      const room = r.replacementCostCents - r.allocatedCents;
+      if (room <= 0) continue;
+      const add = pass === 0 ? Math.min(room, 1) : Math.min(room, leftover);
+      r.allocatedCents += add;
+      leftover -= add;
+    }
+  }
+  return rows.reduce((sum, r) => sum + r.allocatedCents, 0);
 }
 
 export function computeReserveStudy(assets: Asset[], options: ReserveOptions = {}): ReserveStudy {
@@ -155,37 +188,15 @@ export function computeReserveStudy(assets: Asset[], options: ReserveOptions = {
     ? null
     : money(options.balanceCents);
 
-  // Spread the recorded balance across assets in proportion to each fully funded amount.
-  if (balanceCents !== null && balanceCents > 0 && rows.length > 0) {
-    const weights = fullyFundedCents > 0
-      ? rows.map((r) => r.fullyFundedCents)
-      : rows.map((r) => r.replacementCostCents);
-    const weightTotal = weights.reduce((a, b) => a + b, 0);
-    let assigned = 0;
-    rows.forEach((r, i) => {
-      const share = weightTotal > 0
-        ? Math.floor((balanceCents * weights[i]) / weightTotal)
-        : Math.floor(balanceCents / rows.length);
-      r.allocatedCents = Math.min(r.replacementCostCents, share);
-      assigned += r.allocatedCents;
-    });
-    // Hand out rounding remainders and anything capped, one cent at a time.
-    let leftover = balanceCents - assigned;
-    for (let pass = 0; pass < 2 && leftover > 0; pass++) {
-      for (const r of rows) {
-        if (leftover <= 0) break;
-        const room = r.replacementCostCents - r.allocatedCents;
-        if (room <= 0) continue;
-        const add = pass === 0 ? Math.min(room, 1) : Math.min(room, leftover);
-        r.allocatedCents += add;
-        leftover -= add;
-      }
-    }
+  // Fund due-now assets first, then share the remaining balance across future replacements.
+  if (balanceCents !== null && balanceCents > 0) {
+    const dueAllocated = allocateReserve(rows.filter((r) => r.dueNow), balanceCents);
+    allocateReserve(rows.filter((r) => !r.dueNow), balanceCents - dueAllocated);
   }
 
   for (const r of rows) {
     r.toFundCents = Math.max(0, r.replacementCostCents - r.allocatedCents);
-    r.monthlyContributionCents = r.dueNow ? r.toFundCents : Math.round(r.toFundCents / r.remainingMonths);
+    r.monthlyContributionCents = r.dueNow ? 0 : Math.round(r.toFundCents / r.remainingMonths);
   }
 
   rows.sort((a, b) =>
@@ -234,7 +245,7 @@ export function reserveCsv(study: ReserveStudy): string {
   const header = [
     'Asset', 'In service', 'Age (months)', 'Useful life (years)', 'Life used (%)', 'Remaining months',
     'Original cost (USD)', 'Book value (USD)', 'Replacement year', 'Replacement cost (USD)', 'Replacement cost source',
-    'Fully funded amount (USD)', 'Allocated reserve (USD)', 'Monthly contribution (USD)', 'Status',
+    'Fully funded amount (USD)', 'Allocated reserve (USD)', 'Monthly contribution (USD)', 'Due now (USD)', 'Status',
     'Linked loan balance (USD)', 'Equity (USD)',
   ];
   const lines = study.rows.map((r) => [
@@ -252,6 +263,7 @@ export function reserveCsv(study: ReserveStudy): string {
     dollars(r.fullyFundedCents),
     dollars(r.allocatedCents),
     dollars(r.monthlyContributionCents),
+    dollars(r.dueNow ? r.toFundCents : 0),
     r.dueNow ? 'Due now' : 'Scheduled',
     r.loanBalanceCents === null ? '' : dollars(r.loanBalanceCents),
     r.equityCents === null ? '' : dollars(r.equityCents),
