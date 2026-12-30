@@ -1,16 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import { useHomebase } from '../store/HomebaseContext';
-import { useFocusedRecord } from '../lib/navigation';
+import { useFocusedRecord, useNavigation } from '../lib/navigation';
 import type { Chore, ChoreRecurrence } from '../types/models';
 import { formatRelativeDue, formatShortDate, todayIso } from '../lib/dates';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
 import { SupplyFields, SupplyStatus, fromSupplyDraft, toSupplyDraft } from '../components/SupplyFields';
 import { assigneesOf, completionsOf } from '../lib/activity';
-import { MEMBER_COLORS } from '../lib/format';
+import { formatChoreCadence } from '../lib/calendar';
 
 export const ChoresView: React.FC = () => {
-  const { chores, members, choreAssignees, completions, saveRecord, saveChore, deleteRecord, completeChore } = useHomebase();
+  const { chores, members, choreAssignees, completions, saveChore, deleteRecord, completeChore } = useHomebase();
+  const { navigate } = useNavigation();
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Chore | null>(null);
@@ -20,8 +21,6 @@ export const ChoresView: React.FC = () => {
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
   const [notes, setNotes] = useState('');
   const [supply, setSupply] = useState(toSupplyDraft());
-
-  const [newMemberName, setNewMemberName] = useState('');
 
   const sorted = useMemo(
     () => [...chores].sort((a, b) => a.nextDueAt.localeCompare(b.nextDueAt)),
@@ -76,18 +75,6 @@ export const ChoresView: React.FC = () => {
     setModalOpen(false);
   };
 
-  const handleQuickAddMember = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newMemberName.trim()) return;
-    const palette = MEMBER_COLORS;
-    await saveRecord('members', {
-      name: newMemberName.trim(),
-      role: members.length === 0 ? 'owner' : 'adult',
-      color: palette[members.length % palette.length],
-    });
-    setNewMemberName('');
-  };
-
   useFocusedRecord(['chore'], chores, openEdit);
 
   return (
@@ -103,46 +90,12 @@ export const ChoresView: React.FC = () => {
         </div>
       </div>
 
-      <section className="section">
-        <div className="section-head">
-          <h2 className="section-title">Household members ({members.length})</h2>
+      {members.length === 0 && (
+        <div className="section chores-no-members">
+          <p className="muted">Add household members in Settings to rotate chores.</p>
+          <button type="button" className="btn btn-sm" onClick={() => navigate('settings')}>Open Settings</button>
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-          {members.map((m) => (
-            <span
-              key={m.id}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                padding: '4px 8px',
-                border: '1px solid var(--border)',
-                borderRadius: 'var(--radius)',
-                background: 'var(--surface)',
-                fontSize: 14,
-              }}
-            >
-              <span className="member-dot" style={{ background: m.color }} />
-              {m.name}
-            </span>
-          ))}
-          <form
-            onSubmit={(e) => void handleQuickAddMember(e)}
-            style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}
-          >
-            <input
-              className="input"
-              style={{ width: 160, minHeight: 44, fontSize: 16 }}
-              placeholder="Add member..."
-              aria-label="New household member name"
-              value={newMemberName}
-              onChange={(e) => setNewMemberName(e.target.value)}
-            />
-            <button type="submit" className="btn btn-sm">
-              Add member
-            </button>
-          </form>
-        </div>
-      </section>
+      )}
 
       {sorted.length === 0 ? (
         <EmptyState
@@ -160,11 +113,6 @@ export const ChoresView: React.FC = () => {
                 ? choreAssigneeIds[chore.currentAssigneeIndex % choreAssigneeIds.length]
                 : null;
             const currentMember = currentId ? memberMap.get(currentId) : null;
-            const rotationNames = choreAssigneeIds
-              .map((id) => memberMap.get(id)?.name)
-              .filter(Boolean)
-              .join(' → ');
-
             return (
               <div className="list-row" key={chore.id}>
                 <div className="list-row-main">
@@ -180,9 +128,8 @@ export const ChoresView: React.FC = () => {
                         'Unassigned'
                       )}
                     </span>
-                    <span>{chore.recurrence}</span>
+                    <span>{formatChoreCadence(chore.recurrence)}</span>
                     <span className={`num status-${due.status}`}>{due.label}</span>
-                    {choreAssigneeIds.length > 1 && <span>Rotation: {rotationNames}</span>}
                     {chore.lastCompletedAt && <span>Last: {formatShortDate(chore.lastCompletedAt)}</span>}
                     <SupplyStatus routine={chore} />
                   </div>
@@ -190,10 +137,10 @@ export const ChoresView: React.FC = () => {
                 <div className="list-row-actions">
                   <button
                     type="button"
-                    className="btn btn-primary btn-sm"
+                    className="btn btn-sm"
                     onClick={() => void completeChore(chore)}
                   >
-                    Done
+                    Mark done
                   </button>
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(chore)}>
                     Edit
@@ -253,7 +200,7 @@ export const ChoresView: React.FC = () => {
             <label>Assignees (rotates automatically when more than one is selected)</label>
             {members.length === 0 ? (
               <p className="muted text-sm" style={{ margin: 0 }}>
-                Add household members above or in Settings to assign chores.
+                Add household members in Settings to assign chores.
               </p>
             ) : (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, paddingTop: 4 }}>
@@ -272,6 +219,11 @@ export const ChoresView: React.FC = () => {
             )}
           </div>
           <SupplyFields prefix="ch" title={title} value={supply} onChange={setSupply} />
+          {assigneeIds.length > 1 && (
+            <p className="muted text-sm" style={{ margin: 0 }}>
+              Rotation: {assigneeIds.map((id) => memberMap.get(id)?.name).filter(Boolean).join(' → ')}
+            </p>
+          )}
           <div className="field">
             <label htmlFor="ch-notes">Notes</label>
             <textarea

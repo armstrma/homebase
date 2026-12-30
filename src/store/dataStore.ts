@@ -460,7 +460,7 @@ export class IndexedDbDataStore implements DataStore {
       );
       return structuredClone({
         ...entities,
-        version: 2,
+        version: 3,
         exportedAt: new Date().toISOString(),
         household,
       }) as unknown as HouseholdSnapshot;
@@ -469,7 +469,7 @@ export class IndexedDbDataStore implements DataStore {
     return new Promise((resolve, reject) => {
       const tx = db.transaction([META_STORE, ...ENTITY_NAMES], 'readonly');
       const snapshot: Record<string, unknown> = {
-        version: 2,
+        version: 3,
         exportedAt: new Date().toISOString(),
         household,
       };

@@ -19,7 +19,8 @@ import {
   parseDollarsToCents,
   todayIso,
  formatCadence } from '../lib/dates';
-import { computeDepreciation } from '../lib/depreciation';
+import { computeDepreciation, depreciationCsv } from '../lib/depreciation';
+import { triggerDownload } from '../lib/ics';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
 
@@ -59,6 +60,10 @@ export const StuffView: React.FC = () => {
   const [assetName, setAssetName] = useState('');
   const [assetCategory, setAssetCategory] = useState<string>(ASSET_CATEGORIES[0]);
   const [assetPurchaseDate, setAssetPurchaseDate] = useState(todayIso());
+  const [assetServiceDate, setAssetServiceDate] = useState(todayIso());
+  const [assetAdditionalCost, setAssetAdditionalCost] = useState('0');
+  const [assetDisposedDate, setAssetDisposedDate] = useState('');
+  const [assetError, setAssetError] = useState('');
   const [assetCost, setAssetCost] = useState('');
   const [assetLife, setAssetLife] = useState(5);
   const [assetSalvage, setAssetSalvage] = useState('0');
@@ -89,9 +94,9 @@ export const StuffView: React.FC = () => {
       }))
       .sort((a, b) => b.dep.currentBookValueCents - a.dep.currentBookValueCents);
 
-    const totals = rows.reduce(
+    const totals = rows.filter((r) => !r.dep.disposed).reduce(
       (acc, r) => ({
-        costCents: acc.costCents + r.asset.costCents,
+        costCents: acc.costCents + r.dep.basisCents,
         bookValueCents: acc.bookValueCents + r.dep.currentBookValueCents,
         accumulatedCents: acc.accumulatedCents + r.dep.accumulatedDepreciationCents,
         annualCents: acc.annualCents + (r.dep.fullyDepreciated ? 0 : r.dep.annualDepreciationCents),
@@ -167,6 +172,10 @@ export const StuffView: React.FC = () => {
     setAssetName('');
     setAssetCategory(ASSET_CATEGORIES[0]);
     setAssetPurchaseDate(today);
+    setAssetServiceDate(today);
+    setAssetAdditionalCost('0');
+    setAssetDisposedDate('');
+    setAssetError('');
     setAssetCost('');
     setAssetLife(10);
     setAssetSalvage('0');
@@ -182,6 +191,10 @@ export const StuffView: React.FC = () => {
     setAssetName(asset.name);
     setAssetCategory(asset.category);
     setAssetPurchaseDate(asset.purchaseDate);
+    setAssetServiceDate(asset.placedInServiceDate || asset.purchaseDate);
+    setAssetAdditionalCost(((asset.additionalCostCents ?? 0) / 100).toFixed(2));
+    setAssetDisposedDate(asset.disposedDate ?? '');
+    setAssetError('');
     setAssetCost((asset.costCents / 100).toFixed(2));
     setAssetLife(asset.usefulLifeYears);
     setAssetSalvage((asset.salvageValueCents / 100).toFixed(2));
@@ -195,12 +208,25 @@ export const StuffView: React.FC = () => {
   const handleSaveAsset = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!assetName.trim()) return;
+    const amounts = [assetCost, assetAdditionalCost, assetSalvage];
+    if (amounts.some((value) => value.trim() !== '' && (!Number.isFinite(Number(value)) || Number(value) < 0))) {
+      setAssetError('Enter zero or a positive amount for each cost and the salvage value.');
+      return;
+    }
+    const serviceDate = assetServiceDate || assetPurchaseDate;
+    if (assetDisposedDate && assetDisposedDate < serviceDate) {
+      setAssetError('The disposal date must be on or after the placed-in-service date.');
+      return;
+    }
     const saved = await saveRecord('assets', {
       id: editingAsset?.id,
       name: assetName.trim(),
       category: assetCategory,
       purchaseDate: assetPurchaseDate,
+      placedInServiceDate: serviceDate,
       costCents: parseDollarsToCents(assetCost),
+      additionalCostCents: parseDollarsToCents(assetAdditionalCost),
+      disposedDate: assetDisposedDate || null,
       usefulLifeYears: Math.max(1, Number(assetLife) || 1),
       salvageValueCents: parseDollarsToCents(assetSalvage),
       warrantyExpiresAt: assetWarranty || null,
@@ -282,7 +308,7 @@ export const StuffView: React.FC = () => {
                     <div className="list-row-meta">
                       {item.location && <span>{item.location}</span>}
                       <span>{item.preferredStore}</span>
-                      <span className={`num ${low ? 'status-overdue' : ''}`}>
+                      <span className={`num ${low ? 'status-warning' : ''}`}>
                         {formatQty(item.quantity, item.unit)} left, reorder at {item.reorderThreshold}
                       </span>
                       {item.cadenceDays && (
@@ -366,7 +392,7 @@ export const StuffView: React.FC = () => {
                 const warrantyDays = asset.warrantyExpiresAt ? diffDays(today, asset.warrantyExpiresAt) : null;
                 return (
                   <div
-                    className="list-row"
+                    className="list-row asset-row"
                     id={'asset-' + asset.id}
                     key={asset.id}
                     style={{ flexDirection: 'column', alignItems: 'stretch' }}
@@ -377,11 +403,12 @@ export const StuffView: React.FC = () => {
                         <div className="list-row-meta">
                           <span>{asset.category}</span>
                           <span className="num">Bought {formatShortDate(asset.purchaseDate)}</span>
-                          <span className="num">Cost {formatCurrency(asset.costCents)}</span>
+                          <span className="num">Cost {formatCurrency(dep.basisCents)}</span>
+                          {asset.disposedDate && <span className="num">{dep.disposed ? 'Disposed' : 'Disposal'} {formatShortDate(asset.disposedDate)}</span>}
                           <span className="num" style={{ color: 'var(--text)', fontWeight: 600 }}>
                             Book value {formatCurrency(dep.currentBookValueCents)}
                           </span>
-                          <span className="num">{formatCurrency(dep.annualDepreciationCents)}/yr ({dep.percentDepreciated}% depr.)</span>
+                          <span className="num">{dep.disposed ? '' : formatCurrency(dep.annualDepreciationCents) + '/yr '}({dep.percentDepreciated}% depr.)</span>
                           {asset.warrantyExpiresAt && (
                             <span
                               className={`num ${
@@ -416,33 +443,44 @@ export const StuffView: React.FC = () => {
                     {expanded && (
                       <div className="detail-box">
                         <div className="list-row-meta" style={{ marginBottom: 10 }}>
-                          <span className="num">Useful life: {asset.usefulLifeYears} yrs</span>
-                          <span className="num">Salvage: {formatCurrency(asset.salvageValueCents)}</span>
-                          <span className="num">Monthly: {formatCurrency(dep.monthlyDepreciationCents)}/mo</span>
-                          {asset.location && <span>Location: {asset.location}</span>}
-                          {asset.serialNumber && <span className="num">S/N: {asset.serialNumber}</span>}
+                          <span className="num">In service {formatShortDate(asset.placedInServiceDate || asset.purchaseDate)}</span>
+                          <span className="num">Useful life {asset.usefulLifeYears} {asset.usefulLifeYears === 1 ? 'year' : 'years'}</span>
+                          <span className="num">Salvage {formatCurrency(Math.min(dep.basisCents, Math.max(0, asset.salvageValueCents)))}</span>
+                          <span className="num">{formatCurrency(dep.monthlyDepreciationCents)}/mo</span>
+                          {asset.location && <span>{asset.location}</span>}
+                          {asset.serialNumber && <span className="num">Serial {asset.serialNumber}</span>}
                         </div>
                         {asset.notes && <p style={{ margin: '0 0 8px' }}>{asset.notes}</p>}
 
-                        <div className="section-title" style={{ marginBottom: 6 }}>
-                          Straight-line depreciation schedule
+                        <div className="depreciation-heading">
+                          <div>
+                            <div className="section-title">Estimated straight-line depreciation, not a tax calculation</div>
+                            <a className="text-sm" href="https://www.irs.gov/publications/p946" target="_blank" rel="noreferrer">IRS Publication 946</a>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => triggerDownload('homebase-depreciation-' + asset.id + '.csv', depreciationCsv(dep), 'text/csv;charset=utf-8')}
+                          >
+                            Export CSV
+                          </button>
                         </div>
                         <div className="table-wrap">
                           <table className="data-table">
                             <thead>
                               <tr>
                                 <th>Year</th>
-                                <th>Cal. Year</th>
-                                <th className="align-right">Annual Expense</th>
+                                <th className="align-right">Months</th>
+                                <th className="align-right">Depreciation</th>
                                 <th className="align-right">Accumulated</th>
-                                <th className="align-right">Ending Book Value</th>
+                                <th className="align-right">Ending book value</th>
                               </tr>
                             </thead>
                             <tbody>
                               {dep.schedule.map((row) => (
                                 <tr key={row.yearNumber}>
-                                  <td className="num">Yr {row.yearNumber}</td>
                                   <td className="num">{row.calendarYear}</td>
+                                  <td className="num align-right">{row.months}</td>
                                   <td className="num align-right">{formatCurrency(row.annualExpenseCents)}</td>
                                   <td className="num align-right">{formatCurrency(row.accumulatedCents)}</td>
                                   <td className="num align-right">{formatCurrency(row.endingBookValueCents)}</td>
@@ -462,7 +500,7 @@ export const StuffView: React.FC = () => {
                                 <div className="list-row" key={t.id} style={{ padding: '4px 0' }}>
                                   <span>{t.title}</span>
                                   <span className="list-row-meta">
-                                    <span className="num">Next due {formatShortDate(t.nextDueAt)}</span>
+                                    <span className="num">{dep.disposed ? 'Asset disposed' : 'Next due ' + formatShortDate(t.nextDueAt)}</span>
                                     {completionsOf('upkeep', t.id, completions)[0] && (
                                       <span className="num">Last done {formatShortDate(completionsOf('upkeep', t.id, completions)[0].doneAt)}</span>
                                     )}
@@ -669,7 +707,11 @@ export const StuffView: React.FC = () => {
                 className="input"
                 required
                 value={assetPurchaseDate}
-                onChange={(e) => setAssetPurchaseDate(e.target.value)}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  if (assetServiceDate === assetPurchaseDate || !assetServiceDate) setAssetServiceDate(value);
+                  setAssetPurchaseDate(value);
+                }}
               />
             </div>
           </div>
@@ -703,6 +745,33 @@ export const StuffView: React.FC = () => {
           </div>
           <div className="form-grid form-grid-2">
             <div className="field">
+              <label htmlFor="as-additional">Additional costs (USD)</label>
+              <input
+                id="as-additional"
+                type="number"
+                step="0.01"
+                min="0"
+                className="input num"
+                value={assetAdditionalCost}
+                onChange={(e) => setAssetAdditionalCost(e.target.value)}
+                aria-describedby="as-additional-help"
+              />
+              <span id="as-additional-help" className="muted text-sm">Tax, delivery, and installation</span>
+            </div>
+            <div className="field">
+              <label htmlFor="as-service">Placed in service</label>
+              <input
+                id="as-service"
+                type="date"
+                className="input"
+                required
+                value={assetServiceDate}
+                onChange={(e) => setAssetServiceDate(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="form-grid form-grid-2">
+            <div className="field">
               <label htmlFor="as-life">Useful life (years)</label>
               <input
                 id="as-life"
@@ -726,6 +795,17 @@ export const StuffView: React.FC = () => {
               />
             </div>
           </div>
+          <div className="field">
+            <label htmlFor="as-disposed">Disposal date (optional)</label>
+            <input
+              id="as-disposed"
+              type="date"
+              className="input"
+              min={assetServiceDate || undefined}
+              value={assetDisposedDate}
+              onChange={(e) => setAssetDisposedDate(e.target.value)}
+            />
+          </div>
           <div className="form-grid form-grid-2">
             <div className="field">
               <label htmlFor="as-loc">Location</label>
@@ -747,6 +827,7 @@ export const StuffView: React.FC = () => {
               />
             </div>
           </div>
+          {assetError && <p className="form-error" role="alert">{assetError}</p>}
           <div className="field">
             <label htmlFor="as-notes">Notes</label>
             <textarea

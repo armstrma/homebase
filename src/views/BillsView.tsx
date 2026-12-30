@@ -168,7 +168,7 @@ export const BillsView: React.FC = () => {
                   <div className="list-row-actions">
                     <button
                       type="button"
-                      className="btn btn-primary btn-sm"
+                      className="btn btn-sm"
                       onClick={() => {
                         setPayModalBill(bill);
                         setPayAmountInput((bill.amountCents / 100).toFixed(2));
@@ -178,27 +178,30 @@ export const BillsView: React.FC = () => {
                     >
                       Mark paid
                     </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => setExpandedId(expanded ? null : bill.id)}
-                    >
-                      {expanded ? 'Hide' : `History (${payments.length})`}
-                    </button>
+                    {payments.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        aria-expanded={expanded}
+                        onClick={() => setExpandedId(expanded ? null : bill.id)}
+                      >
+                        {expanded ? 'Hide history' : 'History'}
+                      </button>
+                    )}
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(bill)}>
                       Edit
                     </button>
                   </div>
                 </div>
 
-                {expanded && (
+                {expanded && payments.length > 0 && (
                   <div className="detail-box">
                     <div className="list-row-meta" style={{ marginBottom: 8 }}>
                       <span>Category: {bill.category}</span>
                       {bill.notes && <span>Notes: {bill.notes}</span>}
                     </div>
                     <div className="section-title" style={{ marginBottom: 6 }}>
-                      Payment log
+                      Payment history
                     </div>
                     {payments.length === 0 ? (
                       <p className="muted" style={{ margin: 0 }}>

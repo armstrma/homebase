@@ -85,7 +85,7 @@ export const SupplyStatus: React.FC<{ routine: SupplyLink }> = ({ routine }) => 
   if (!item) return null;
   return (
     <span>
-      {item.name}: uses {routine.supplyQuantity ?? 1}, {formatQty(item.quantity, item.unit)} left
+      Uses {routine.supplyQuantity ?? 1} of {item.name} ({item.quantity} left)
     </span>
   );
 };

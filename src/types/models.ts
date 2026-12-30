@@ -206,7 +206,10 @@ export interface Asset extends BaseRecord {
   name: string;
   category: string;
   purchaseDate: string; // YYYY-MM-DD
+  placedInServiceDate: string; // YYYY-MM-DD
   costCents: number;
+  additionalCostCents: number;
+  disposedDate: string | null; // YYYY-MM-DD
   usefulLifeYears: number;
   salvageValueCents: number;
   warrantyExpiresAt: string | null; // YYYY-MM-DD
@@ -243,7 +246,7 @@ export interface EntityMap {
 }
 
 export interface HouseholdSnapshot {
-  version: 2;
+  version: 3;
   exportedAt: string;
   household: Household;
   members: Member[];

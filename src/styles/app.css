@@ -1112,3 +1112,131 @@ button:disabled {
     flex: 1 1 170px;
   }
 }
+
+/* Unified clickable calendar rows */
+.list-row-link {
+  width: 100%;
+  min-width: 0;
+  padding: 12px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+}
+
+.list-row-link .list-row-title {
+  display: block;
+  font-size: 16px;
+}
+
+.list-row-link .list-row-meta {
+  overflow-wrap: anywhere;
+}
+
+@media (hover: hover) {
+  .list-row-link:hover {
+    background: var(--surface-subtle);
+  }
+}
+
+.list-row-link:focus-visible {
+  outline-offset: -2px;
+}
+
+.list-row-link.projected .list-row-title,
+.cal-entry.projected {
+  color: var(--text-secondary);
+}
+
+.list-row-link.projected .list-row-title {
+  font-weight: 400;
+}
+
+.cal-entry.projected {
+  background: transparent;
+}
+
+.cal-entry.paid,
+.cal-entry.done {
+  color: var(--text-secondary);
+}
+
+.meta-link {
+  display: inline;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--text-secondary);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
+.status-warning {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.calendar-filter-toggle {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .calendar-filter-toggle {
+    display: inline-flex;
+    margin-bottom: 16px;
+  }
+
+  .calendar-filter-toggle[aria-expanded="true"] {
+    margin-bottom: 12px;
+  }
+
+  .calendar-filters:not(.open) {
+    display: none;
+  }
+}
+
+.chores-no-members {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.chores-no-members p {
+  margin: 0;
+}
+
+.depreciation-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.depreciation-heading > div {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.form-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 14px;
+}
+
+.asset-row,
+.asset-row > div {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 767px) {
+  .asset-row > div:first-child > .list-row-main {
+    flex: 1 1 100%;
+  }
+}

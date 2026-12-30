@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { useHomebase } from '../store/HomebaseContext';
-import { useFocusedRecord } from '../lib/navigation';
+import { useFocusedRecord, useNavigation } from '../lib/navigation';
 import { UPKEEP_CATEGORIES, type IntervalUnit, type UpkeepTask } from '../types/models';
 import { addInterval, formatRelativeDue, formatShortDate, todayIso } from '../lib/dates';
+import { isDisposed } from '../lib/calendar';
 import { UPKEEP_TEMPLATES, type UpkeepTemplate } from '../lib/templates';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
@@ -11,6 +12,7 @@ import { completionsOf } from '../lib/activity';
 
 export const UpkeepView: React.FC = () => {
   const { upkeepTasks, assets, completions, saveRecord, deleteRecord, completeUpkeepTask } = useHomebase();
+  const { openSource } = useNavigation();
 
   const [modalOpen, setModalOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -140,6 +142,8 @@ export const UpkeepView: React.FC = () => {
             const linkedAsset = assetName(task.assetId);
             const expanded = expandedId === task.id;
             const history = completionsOf('upkeep', task.id, completions);
+            const hasHistory = history.length > 0 || Boolean(task.lastDoneAt);
+            const disposed = assets.some((a) => a.id === task.assetId && isDisposed(a));
             return (
               <div className="list-row" key={task.id} style={{ flexDirection: 'column', alignItems: 'stretch' }}>
                 <div className="split-row" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start' }}>
@@ -150,43 +154,58 @@ export const UpkeepView: React.FC = () => {
                       <span className="num">
                         Every {task.intervalValue} {task.intervalValue === 1 ? task.intervalUnit.slice(0, -1) : task.intervalUnit}
                       </span>
-                      <span className={`num status-${due.status}`}>{due.label}</span>
-                      <span>Last: {formatShortDate(task.lastDoneAt)}</span>
-                      {linkedAsset && <span>Asset: {linkedAsset}</span>}
+                      {disposed
+                        ? <span>Asset disposed</span>
+                        : <span className={`num status-${due.status}`}>{due.label}</span>}
+                      {linkedAsset && task.assetId && (
+                        <button
+                          type="button"
+                          className="link-title meta-link"
+                          onClick={() => task.assetId && openSource({ section: 'stuff', kind: 'warranty', id: task.assetId })}
+                        >
+                          {linkedAsset}
+                        </button>
+                      )}
                       <SupplyStatus routine={task} />
                     </div>
                   </div>
                   <div className="list-row-actions">
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => {
-                        setDoneModalTask(task);
-                        setDoneDate(todayIso());
-                        setDoneNote('');
-                      }}
-                    >
-                      Mark done
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => setExpandedId(expanded ? null : task.id)}
-                    >
-                      {expanded ? 'Hide' : `Log (${history.length})`}
-                    </button>
+                    {!disposed && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => {
+                          setDoneModalTask(task);
+                          setDoneDate(todayIso());
+                          setDoneNote('');
+                        }}
+                      >
+                        Mark done
+                      </button>
+                    )}
+                    {hasHistory && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        aria-expanded={expanded}
+                        onClick={() => setExpandedId(expanded ? null : task.id)}
+                      >
+                        {expanded ? 'Hide history' : 'History'}
+                      </button>
+                    )}
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(task)}>
                       Edit
                     </button>
                   </div>
                 </div>
 
-                {expanded && (
+                {expanded && hasHistory && (
                   <div className="detail-box">
                     {task.notes && <p style={{ margin: '0 0 8px' }}>{task.notes}</p>}
                     <div className="section-title" style={{ marginBottom: 6 }}>
                       Completion history
                     </div>
+                    {task.lastDoneAt && <p className="muted text-sm num" style={{ margin: '0 0 8px' }}>Last done {formatShortDate(task.lastDoneAt)}</p>}
                     {history.length === 0 ? (
                       <p className="muted" style={{ margin: 0 }}>
                         Not logged yet.

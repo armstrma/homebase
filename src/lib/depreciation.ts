@@ -1,20 +1,22 @@
 import type { Asset } from '../types/models';
-import { diffDays, parseIsoDate, todayIso } from './dates';
+import { todayIso } from './dates';
 
 export interface DepreciationYearRow {
   yearNumber: number;
   calendarYear: number;
+  months: number;
   annualExpenseCents: number;
   accumulatedCents: number;
   endingBookValueCents: number;
 }
 
 export interface DepreciationSummary {
+  basisCents: number;
   depreciableBaseCents: number;
   annualDepreciationCents: number;
   monthlyDepreciationCents: number;
-  elapsedYears: number;
-  remainingYears: number;
+  elapsedMonths: number;
+  disposed: boolean;
   accumulatedDepreciationCents: number;
   currentBookValueCents: number;
   percentDepreciated: number;
@@ -22,52 +24,78 @@ export interface DepreciationSummary {
   schedule: DepreciationYearRow[];
 }
 
+const money = (n: number) => Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0;
+const monthIndex = (iso: string) => Number(iso.slice(0, 4)) * 12 + Number(iso.slice(5, 7)) - 1;
+
+/** The placed-in-service month and the disposal month each count as full months. */
 export function computeDepreciation(asset: Asset, asOfIso = todayIso()): DepreciationSummary {
-  const cost = Math.max(0, Math.round(asset.costCents));
-  const salvage = Math.min(cost, Math.max(0, Math.round(asset.salvageValueCents)));
+  const cost = money(asset.costCents) + money(asset.additionalCostCents ?? 0);
+  const salvage = Math.min(cost, money(asset.salvageValueCents));
   const life = Math.max(1, asset.usefulLifeYears);
+  const totalMonths = Math.max(1, Math.round(life * 12));
   const depreciableBaseCents = Math.max(0, cost - salvage);
   const annualDepreciationCents = Math.round(depreciableBaseCents / life);
-  const monthlyDepreciationCents = Math.round(depreciableBaseCents / (life * 12));
+  const monthlyDepreciationCents = Math.round(depreciableBaseCents / totalMonths);
 
-  const daysElapsed = Math.max(0, diffDays(asset.purchaseDate, asOfIso));
-  const elapsedYears = Math.min(life, daysElapsed / 365.25);
-  const remainingYears = Math.max(0, life - elapsedYears);
+  const start = monthIndex(asset.placedInServiceDate || asset.purchaseDate);
+  const disposalMonths = asset.disposedDate
+    ? Math.max(0, monthIndex(asset.disposedDate) - start + 1)
+    : totalMonths;
+  const scheduledMonths = Math.min(totalMonths, disposalMonths);
+  const disposed = Boolean(asset.disposedDate && asset.disposedDate <= asOfIso);
+  const elapsedMonths = Math.max(0, Math.min(scheduledMonths, monthIndex(asOfIso) - start + 1));
+  const accumulatedAt = (months: number) =>
+    months >= totalMonths
+      ? depreciableBaseCents
+      : Math.round((depreciableBaseCents * months) / totalMonths);
 
-  const rawAccumulated = Math.round((depreciableBaseCents * elapsedYears) / life);
-  const accumulatedDepreciationCents = Math.min(depreciableBaseCents, rawAccumulated);
-  const currentBookValueCents = Math.max(salvage, cost - accumulatedDepreciationCents);
-  const percentDepreciated = depreciableBaseCents > 0
-    ? Math.min(100, Math.round((accumulatedDepreciationCents / depreciableBaseCents) * 100))
-    : 100;
-
-  const purchaseYear = parseIsoDate(asset.purchaseDate).getFullYear();
   const schedule: DepreciationYearRow[] = [];
-  let runningAccum = 0;
-
-  for (let i = 1; i <= life; i++) {
-    const isLast = i === life;
-    const annual = isLast ? depreciableBaseCents - runningAccum : annualDepreciationCents;
-    runningAccum += annual;
+  let previous = 0;
+  for (let offset = 0; offset < scheduledMonths;) {
+    const current = start + offset;
+    const year = Math.floor(current / 12);
+    const months = Math.min(12 - (((current % 12) + 12) % 12), scheduledMonths - offset);
+    offset += months;
+    const accumulated = accumulatedAt(offset);
     schedule.push({
-      yearNumber: i,
-      calendarYear: purchaseYear + i - 1,
-      annualExpenseCents: annual,
-      accumulatedCents: runningAccum,
-      endingBookValueCents: cost - runningAccum,
+      yearNumber: schedule.length + 1,
+      calendarYear: year,
+      months,
+      annualExpenseCents: accumulated - previous,
+      accumulatedCents: accumulated,
+      endingBookValueCents: cost - accumulated,
     });
+    previous = accumulated;
   }
 
+  const accumulatedDepreciationCents = accumulatedAt(elapsedMonths);
   return {
+    basisCents: cost,
     depreciableBaseCents,
     annualDepreciationCents,
     monthlyDepreciationCents,
-    elapsedYears,
-    remainingYears,
+    elapsedMonths,
+    disposed,
     accumulatedDepreciationCents,
-    currentBookValueCents,
-    percentDepreciated,
-    fullyDepreciated: elapsedYears >= life || depreciableBaseCents === 0,
+    currentBookValueCents: cost - accumulatedDepreciationCents,
+    percentDepreciated: depreciableBaseCents > 0
+      ? Math.min(100, Math.round((accumulatedDepreciationCents / depreciableBaseCents) * 100))
+      : 100,
+    fullyDepreciated: elapsedMonths >= totalMonths || depreciableBaseCents === 0,
     schedule,
   };
+}
+
+export function depreciationCsv(summary: DepreciationSummary): string {
+  const dollars = (cents: number) => (cents / 100).toFixed(2);
+  return [
+    'Year,Months,Depreciation (USD),Accumulated depreciation (USD),Ending book value (USD)',
+    ...summary.schedule.map((row) => [
+      row.calendarYear,
+      row.months,
+      dollars(row.annualExpenseCents),
+      dollars(row.accumulatedCents),
+      dollars(row.endingBookValueCents),
+    ].join(',')),
+  ].join('\r\n') + '\r\n';
 }

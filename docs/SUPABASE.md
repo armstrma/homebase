@@ -107,7 +107,10 @@ create table public.assets (
   name text not null,
   category text not null default 'Other',
   purchase_date date not null,
+  placed_in_service_date date not null,
   cost_cents integer not null default 0,
+  additional_cost_cents integer not null default 0 check (additional_cost_cents >= 0),
+  disposed_date date,
   useful_life_years integer not null default 5,
   salvage_value_cents integer not null default 0,
   warranty_expires_at date,
@@ -116,7 +119,8 @@ create table public.assets (
   notes text not null default '',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  deleted_at timestamptz
+  deleted_at timestamptz,
+  check (disposed_date is null or disposed_date >= placed_in_service_date)
 );
 create index idx_assets_hh on public.assets (household_id) where deleted_at is null;
 
@@ -345,7 +349,7 @@ create policy "Members can access chore_assignees"
 
 ## Inventory restocking and atomic changes
 
-These fields are optional. Version-2 backups include the current data model; version-1 backups are upgraded on import. Map them between camelCase and the snake_case columns above.
+These fields are optional. Version-3 backups include the current data model; version-1 and version-2 backups are upgraded on import. Map them between camelCase and the snake_case columns above.
 
 - `inventory_items.reorder_quantity`: preferred purchase amount. If absent, the app uses 1, increasing it as needed to bring stock one unit above `reorder_threshold`.
 - `inventory_items.restock_cycle`: `{ "lowHandled": boolean, "recurringHandled": "YYYY-MM-DD" | null }`. Records the low-stock and recurring-purchase cycles already added to groceries. Removing an unpurchased line therefore doesn't recreate it until a new cycle starts.
@@ -374,7 +378,7 @@ Before creating the unique open-grocery index on an existing database, resolve a
 
 IndexedDB version 2 keeps the original database name `homebase_db_v1` so existing browser data is upgraded in place. The same migration runs for the localStorage fallback and for imported version-1 JSON backups. It moves `UpkeepTask.history`, `Chore.history`, `Bill.paymentHistory`, and `Chore.assigneeIds` into `completions`, `billPayments`, and `choreAssignees`, removing the nested fields from parent records. Existing history and payment IDs are preserved. Version-2 snapshots must contain all eleven entity arrays. Imports are validated before any stored data is replaced.
 
-- `completions`: `sourceType` and `sourceId` identify a chore or upkeep task. In Postgres these map to `source_type` and the corresponding `chore_id` or `upkeep_task_id`, allowing actual foreign keys. `sequence` preserves recording order (newest first when descending). `previousNextDueAt`, `previousLastDoneAt`, and `previousAssigneeIndex` support undo and are null for migrated v1 entries. `supplyInventoryItemId` and `supplyDeducted` record the exact inventory consumed. Completions retain the inventory reference even if the routine's supply link is later cleared, so undo can return the consumed quantity.
+- `completions`: `sourceType` and `sourceId` identify a chore or upkeep task. In Postgres these map to `source_type` and the corresponding `chore_id` or `upkeep_task_id`, allowing actual foreign keys. History is displayed newest first by `doneAt` (completions) or `paidAt` (payments), then `createdAt`, with `sequence` only as a local tie-breaker. `sequence` is a per-device counter and must not have a unique index. `previousNextDueAt`, `previousLastDoneAt`, and `previousAssigneeIndex` support undo and are null for migrated v1 entries. `supplyInventoryItemId` and `supplyDeducted` record the exact inventory consumed. Completions retain the inventory reference even if the routine's supply link is later cleared, so undo can return the consumed quantity.
 - `billPayments`: one active payment per bill and due date. Migrated v1 payments have a null `due_date` because v1 did not store it. Soft-deleting a bill retains its payments. Undoing a payment soft-deletes that payment, allowing the same due date to be paid again.
 - `choreAssignees`: `position` is the zero-based rotation order. Editing a chore saves the chore and its assignment rows in one transaction.
 - `upkeepTasks` and `chores`: `supplyInventoryItemId` and `supplyQuantity` default to null when absent. Deleting an inventory item clears these links; undoing the deletion restores links that have not been replaced.
@@ -521,6 +525,33 @@ create policy "Members can access chore_assignees"
 
 
 commit;
+```
+
+## Schema version 3: asset depreciation details
+
+IndexedDB version 3 upgrades the same `homebase_db_v1` database in place. The localStorage fallback and imported version-1 and version-2 JSON backups run the same migrations in order. The migration also updates soft-deleted assets so that restoring them preserves the new fields.
+
+- `placed_in_service_date` maps to `Asset.placedInServiceDate`. Existing assets default to their purchase date. Depreciation starts with this month, counted as month 1.
+- `additional_cost_cents` maps to `Asset.additionalCostCents`, default 0. It includes tax, delivery, and installation. Basis is `cost_cents + additional_cost_cents`; salvage value is capped at the basis when calculating depreciation.
+- `disposed_date` maps to `Asset.disposedDate`, default null. Depreciation stops after the disposal month. From this date onward, the asset remains in the asset log, but linked upkeep is hidden from Today, Calendar, and calendar exports. Summary totals exclude disposed assets.
+- Monthly straight-line depreciation is derived in `src/lib/depreciation.ts`. Yearly schedule rows report the number of months counted. The final month of a full useful life brings the book value exactly to salvage value.
+- Future calendar occurrences and past payments and completions are derived from existing records in `src/lib/calendar.ts`; they add no stored data. Projections extend up to 400 days from today. Payments migrated from version 1 retain a null `due_date`; the calendar displays those payments on their recorded `paid_at` date.
+
+Existing RLS policies on `public.assets` cover the added columns. To migrate an existing version-2 database:
+
+```sql
+alter table public.assets
+  add column placed_in_service_date date,
+  add column additional_cost_cents integer not null default 0 check (additional_cost_cents >= 0),
+  add column disposed_date date;
+
+update public.assets set placed_in_service_date = purchase_date
+  where placed_in_service_date is null;
+
+alter table public.assets
+  alter column placed_in_service_date set not null,
+  add constraint assets_disposal_after_service
+    check (disposed_date is null or disposed_date >= placed_in_service_date);
 ```
 
 ## 2. Steps to Add `SupabaseDataStore` + Auth

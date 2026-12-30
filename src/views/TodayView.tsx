@@ -110,10 +110,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onNavigate }) => {
       action = inventoryAction(entry.sourceId);
     }
 
-    const inv = entry.kind === 'purchase'
-      ? inventoryItems.find((i) => i.id === entry.sourceId)
-      : undefined;
-    const low = Boolean(inv && inv.quantity <= inv.reorderThreshold);
+    const listedPurchase = entry.kind === 'purchase' && isOnList(entry.sourceId);
 
     return (
       <div className="list-row" key={entry.id}>
@@ -128,9 +125,10 @@ export const TodayView: React.FC<TodayViewProps> = ({ onNavigate }) => {
           </button>
           <div className="list-row-meta">
             <span className="entry-kind">{kindLabel(entry.kind)}</span>
-            <span className={'num status-' + due.status}>{due.label}</span>
+            {listedPurchase
+              ? <span>On grocery list</span>
+              : <span className={'num status-' + due.status}>{due.label}</span>}
             {entry.details.map((detail, i) => <span key={i}>{detail}</span>)}
-            {low && <span>Low stock</span>}
           </div>
         </div>
         {action && <div className="list-row-actions">{action}</div>}

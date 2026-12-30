@@ -36,13 +36,19 @@ export function completionsOf(
 ): Completion[] {
   return completions
     .filter((c) => c.sourceType === sourceType && c.sourceId === sourceId && !c.deletedAt)
-    .sort((a, b) => b.sequence - a.sequence);
+    .sort((a, b) =>
+      b.doneAt.localeCompare(a.doneAt) ||
+      b.createdAt.localeCompare(a.createdAt) ||
+      b.sequence - a.sequence);
 }
 
 export function paymentsOf(billId: string, payments: BillPayment[]): BillPayment[] {
   return payments
     .filter((p) => p.billId === billId && !p.deletedAt)
-    .sort((a, b) => b.sequence - a.sequence);
+    .sort((a, b) =>
+      b.paidAt.localeCompare(a.paidAt) ||
+      b.createdAt.localeCompare(a.createdAt) ||
+      b.sequence - a.sequence);
 }
 
 export function writeAssignees(

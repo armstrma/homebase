@@ -128,7 +128,6 @@ export const App: React.FC = () => {
       <header className="mobile-header">
         <div className="mobile-header-brand">
           <span className="brand-mark">Homebase</span>
-          <span className="brand-sub">{household?.isDemo ? 'Demo' : ''}</span>
         </div>
         <div className="mobile-header-actions">
           <button

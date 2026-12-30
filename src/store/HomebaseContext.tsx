@@ -383,7 +383,7 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
         });
       }
     } catch {
-      setStorageError('Could not complete the task. Try again.');
+      setStorageError("Couldn't save this completion. Your data wasn't changed. Try again.");
     } finally {
       pendingActions.current.delete(key);
     }

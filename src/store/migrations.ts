@@ -21,7 +21,7 @@ export const ENTITY_NAMES: EntityName[] = [
 ];
 
 export const LEGACY_ENTITIES: EntityName[] = ENTITY_NAMES.slice(0, 8);
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 type Row = Record<string, any>;
 export type RawEntities = Partial<Record<EntityName, Row[]>>;
@@ -154,9 +154,28 @@ export function migrateToV2(input: RawEntities): RawEntities {
   return out;
 }
 
+export function migrateToV3(input: RawEntities): RawEntities {
+  return {
+    ...input,
+    assets: (input.assets ?? []).map((asset) => ({
+      ...asset,
+      placedInServiceDate: asset.placedInServiceDate ?? asset.purchaseDate,
+      additionalCostCents: asset.additionalCostCents ?? 0,
+      disposedDate: asset.disposedDate ?? null,
+    })),
+  };
+}
+
+function isDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(value + 'T00:00:00Z');
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
+
 /** Key is the version produced by the migration. */
 export const migrations: Record<number, (data: RawEntities) => RawEntities> = {
   2: migrateToV2,
+  3: migrateToV3,
 };
 
 export function upgradeEntities(data: RawEntities, fromVersion: number): RawEntities {
@@ -183,7 +202,7 @@ function validateRows(rows: unknown, name: string): asserts rows is Row[] {
 
 /** Validates and upgrades an imported backup without touching stored data. */
 export function parseSnapshot(input: unknown): HouseholdSnapshot {
-  if (!isObject(input) || (input.version !== 1 && input.version !== 2) ||
+  if (!isObject(input) || (input.version !== 1 && input.version !== 2 && input.version !== 3) ||
       !isObject(input.household) || !nonEmpty(input.household.id)) {
     return invalid('unsupported version or missing household.');
   }
@@ -233,11 +252,26 @@ export function parseSnapshot(input: unknown): HouseholdSnapshot {
       paid.add(key);
     }
   }
+  for (const asset of upgraded.assets ?? []) {
+    if (typeof asset.placedInServiceDate !== 'string' ||
+        (asset.placedInServiceDate !== asset.purchaseDate && !isDate(asset.placedInServiceDate)) ||
+        (snapshot.version === 3 && !isDate(asset.placedInServiceDate))) {
+      invalid('assets contains an invalid placed-in-service date.');
+    }
+    if (typeof asset.additionalCostCents !== 'number' ||
+        !Number.isSafeInteger(asset.additionalCostCents) || asset.additionalCostCents < 0) {
+      invalid('assets contains an invalid additional cost.');
+    }
+    if (asset.disposedDate !== null && (!isDate(asset.disposedDate) ||
+        asset.disposedDate < asset.placedInServiceDate)) {
+      invalid('assets contains an invalid disposal date.');
+    }
+  }
   for (const a of upgraded.choreAssignees ?? []) {
     if (!nonEmpty(a.choreId) || !nonEmpty(a.memberId)) {
       invalid('choreAssignees contains an invalid link.');
     }
   }
 
-  return { ...snapshot, ...upgraded, version: 2 } as unknown as HouseholdSnapshot;
+  return { ...snapshot, ...upgraded, version: 3 } as unknown as HouseholdSnapshot;
 }
