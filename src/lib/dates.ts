@@ -185,6 +185,15 @@ export function formatInterval(value: number, unit: IntervalUnit): string {
   return 'Every ' + value + ' ' + unit;
 }
 
+export function formatBillCadence(recurrence: BillRecurrence): string {
+  switch (recurrence) {
+    case 'monthly': return 'Every month';
+    case 'quarterly': return 'Every 3 months';
+    case 'annual': return 'Every year';
+    case 'one-time': return 'One-time';
+  }
+}
+
 export function formatCadence(days: number): string {
   if (days > 0 && days % 30 === 0) return formatInterval(days / 30, 'months');
   if (days > 0 && days % 7 === 0) return formatInterval(days / 7, 'weeks');

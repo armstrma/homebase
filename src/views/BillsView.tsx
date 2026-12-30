@@ -4,7 +4,9 @@ import { useFocusedRecord } from '../lib/navigation';
 import { BILL_CATEGORIES, type Bill, type BillRecurrence } from '../types/models';
 import {
   computeInitialBillDueDate,
+  formatBillCadence,
   formatCurrency,
+  formatWholeCurrency,
   formatRelativeDue,
   formatShortDate,
   parseDollarsToCents,
@@ -15,7 +17,7 @@ import { EmptyState } from '../components/EmptyState';
 import { paymentsOf, settlementOf } from '../lib/activity';
 
 export const BillsView: React.FC = () => {
-  const { bills, billPayments, saveRecord, deleteRecord, markBillPaid } = useHomebase();
+  const { bills, billPayments, saveRecord, updateBill, deleteRecord, markBillPaid } = useHomebase();
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Bill | null>(null);
@@ -92,8 +94,7 @@ export const BillsView: React.FC = () => {
     e.preventDefault();
     if (!payee.trim()) return;
     const clampedDay = Math.min(31, Math.max(1, Number(dueDay) || 1));
-    await saveRecord('bills', {
-      id: editing?.id,
+    const data = {
       payee: payee.trim(),
       amountCents: parseDollarsToCents(amountInput),
       dueDay: clampedDay,
@@ -102,7 +103,9 @@ export const BillsView: React.FC = () => {
       autopay,
       category,
       notes: notes.trim(),
-    });
+    };
+    if (editing) await updateBill(editing.id, data);
+    else await saveRecord('bills', data);
     setModalOpen(false);
   };
 
@@ -129,10 +132,9 @@ export const BillsView: React.FC = () => {
               <span className="num" style={{ color: 'var(--text)', fontWeight: 600 }}>
                 {formatCurrency(bill.amountCents)}
               </span>
-              <span>{bill.recurrence === 'one-time' ? 'One-time' : bill.recurrence}</span>
-              {bill.recurrence !== 'one-time' && <span className="num">Day {bill.dueDay}</span>}
+              <span>{formatBillCadence(bill.recurrence)}</span>
               {settled ? <span className="num">Paid {formatShortDate(settled.paidAt)}</span> : <span className={`num status-${due.status}`}>{due.label}</span>}
-              <span>{bill.autopay ? 'Autopay' : 'Manual'}</span>
+              {bill.autopay && <span>Autopay</span>}
             </div>
           </div>
           <div className="list-row-actions">
@@ -218,25 +220,6 @@ export const BillsView: React.FC = () => {
         </div>
       </div>
 
-      {activeBills.length > 0 && (
-        <div className="summary-strip">
-          <div className="summary-cell">
-            <span className="summary-label">Monthly normalized</span>
-            <span className="summary-value num">{formatCurrency(monthlyNormalizedCents)}</span>
-          </div>
-          <div className="summary-cell">
-            <span className="summary-label">Annualized</span>
-            <span className="summary-value num">{formatCurrency(annualRunRateCents)}</span>
-          </div>
-          <div className="summary-cell">
-            <span className="summary-label">Autopay</span>
-            <span className="summary-value num">
-              {autopayCount} / {activeBills.length}
-            </span>
-          </div>
-        </div>
-      )}
-
       {sorted.length === 0 ? (
         <EmptyState
           message="No bills added."
@@ -254,6 +237,15 @@ export const BillsView: React.FC = () => {
           <summary>Paid ({paidBills.length})</summary>
           <div className="list">{paidBills.map(renderBill)}</div>
         </details>
+      )}
+
+      {activeBills.length > 0 && (
+        <p className="asset-total num">
+          About {formatWholeCurrency(monthlyNormalizedCents)} a month, {formatWholeCurrency(annualRunRateCents)} a year.{' '}
+          {activeBills.length === 1
+            ? autopayCount === 1 ? 'The only bill is on autopay.' : 'The only bill is not on autopay.'
+            : <>{autopayCount} of {activeBills.length} on autopay.</>}
+        </p>
       )}
 
       <Modal

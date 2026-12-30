@@ -51,10 +51,36 @@ export function paymentsOf(billId: string, payments: BillPayment[]): BillPayment
       b.sequence - a.sequence);
 }
 
-/** A one-time bill is settled by an active payment for its due date. */
+/** A one-time bill is settled by an active payment for its due date or a migrated v1 payment. */
 export function settlementOf(bill: Bill, payments: BillPayment[] = []): BillPayment | undefined {
   if (bill.recurrence !== 'one-time') return undefined;
-  return payments.find((p) => !p.deletedAt && p.billId === bill.id && p.dueDate === bill.nextDueAt);
+  const active = payments.filter((p) => !p.deletedAt && p.billId === bill.id);
+  return active.find((p) => p.dueDate === bill.nextDueAt) ?? active.find((p) => p.dueDate === null);
+}
+
+export type BillChanges = Omit<Bill, keyof BaseRecord>;
+
+export function editBill(tx: StoreTransaction, id: string, changes: BillChanges): Bill {
+  const existing = tx.get('bills', id);
+  if (!existing || existing.deletedAt) throw new Error('The bill was deleted.');
+  const payments = tx.list('billPayments');
+  const settled = settlementOf(existing, payments);
+  const updated: Bill = { ...existing, ...changes };
+  if (settled && updated.recurrence === 'one-time' && updated.nextDueAt !== existing.nextDueAt) {
+    const target = payments.find(
+      (p) => !p.deletedAt && p.billId === id && p.id !== settled.id && p.dueDate === updated.nextDueAt
+    );
+    // An existing payment for the target date already settles the updated bill.
+    if (!target) {
+      tx.put('billPayments', {
+        ...settled,
+        dueDate: updated.nextDueAt,
+        previousNextDueAt: settled.previousNextDueAt ? updated.nextDueAt : null,
+      });
+    }
+  }
+  tx.put('bills', updated);
+  return updated;
 }
 
 export function writeAssignees(
@@ -237,10 +263,10 @@ export function payBill(
   if (!bill || bill.deletedAt) return null;
   const payments = tx.list('billPayments', { includeDeleted: true })
     .filter((p) => p.billId === bill.id);
-  if (
-    bill.nextDueAt !== captured.nextDueAt ||
-    payments.some((p) => !p.deletedAt && p.dueDate === captured.nextDueAt)
-  ) {
+  const duplicate = bill.recurrence === 'one-time'
+    ? Boolean(settlementOf(bill, payments))
+    : payments.some((p) => !p.deletedAt && p.dueDate === captured.nextDueAt);
+  if (bill.nextDueAt !== captured.nextDueAt || duplicate) {
     return null;
   }
   const payment: BillPayment = {

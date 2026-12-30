@@ -305,15 +305,12 @@ export const StuffView: React.FC = () => {
               const low = item.quantity <= item.reorderThreshold;
               const onList = isOnGroceryList(item);
               return (
-                <div className="list-row" key={item.id}>
+                <div className="list-row inventory-row" key={item.id}>
                   <div className="list-row-main">
                     <div className="list-row-title">{item.name}</div>
-                    <div className="list-row-meta">
+                    <div className="list-row-meta inventory-meta">
                       {item.location && <span>{item.location}</span>}
                       <span>{item.preferredStore}</span>
-                      <span className={`num ${low ? 'status-warning' : ''}`}>
-                        {formatQty(item.quantity, item.unit)} left, reorder at {item.reorderThreshold}
-                      </span>
                       {item.cadenceDays && (
                         <>
                           <span className="num">{formatCadence(item.cadenceDays)}</span>
@@ -321,24 +318,33 @@ export const StuffView: React.FC = () => {
                         </>
                       )}
                     </div>
+                    {low && (
+                      <div className="list-row-meta inventory-status">
+                        <span className="num status-warning">
+                          {formatQty(item.quantity, item.unit)} left, reorder at {item.reorderThreshold}
+                        </span>
+                      </div>
+                    )}
                   </div>
                   <div className="list-row-actions">
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => void adjustQty(item, -1)}
-                      aria-label={`Decrease ${item.name}`}
-                    >
-                      −
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => void markInventoryRestocked(item, item.quantity + 1)}
-                      aria-label={`Increase ${item.name}`}
-                    >
-                      +
-                    </button>
+                    <span className="qty-stepper">
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => void adjustQty(item, -1)}
+                        aria-label={`Decrease ${item.name}`}
+                      >
+                        −
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => void markInventoryRestocked(item, item.quantity + 1)}
+                        aria-label={`Increase ${item.name}`}
+                      >
+                        +
+                      </button>
+                    </span>
                     {onList ? (
                       <span className="text-sm status-ok">On list</span>
                     ) : (
@@ -428,7 +434,7 @@ export const StuffView: React.FC = () => {
                         <div className="list-row-meta" style={{ marginBottom: 10 }}>
                           <span className="num">In service {formatShortDate(asset.placedInServiceDate || asset.purchaseDate)}</span>
                           <span className="num">Useful life {asset.usefulLifeYears} {asset.usefulLifeYears === 1 ? 'year' : 'years'}</span>
-                          <span className="num">Salvage {formatCurrency(Math.min(dep.basisCents, Math.max(0, asset.salvageValueCents)))}</span>
+                          <span className="num">Salvage {formatWholeCurrency(Math.min(dep.basisCents, Math.max(0, asset.salvageValueCents)))}</span>
                           <span className="num">{formatCurrency(dep.monthlyDepreciationCents)}/mo</span>
                         </div>
                         {asset.notes && <p style={{ margin: '0 0 8px' }}>{asset.notes}</p>}

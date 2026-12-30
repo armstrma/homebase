@@ -21,7 +21,9 @@ import { addDays, todayIso } from '../lib/dates';
 import {
   ACTIVITY_ENTITIES,
   completeRoutine,
+  editBill,
   payBill,
+  type BillChanges,
   undoActivity,
   writeAssignees,
   type ActivityUndo,
@@ -69,6 +71,7 @@ interface HomebaseContextValue extends HomebaseState {
     entity: K,
     data: Omit<EntityMap[K], 'id' | 'householdId' | 'createdAt' | 'updatedAt' | 'deletedAt'> & { id?: string }
   ) => Promise<EntityMap[K]>;
+  updateBill: (id: string, data: BillChanges) => Promise<Bill>;
   saveChore: (data: SaveData<'chores'>, assigneeIds: string[]) => Promise<Chore>;
   deleteRecord: <K extends EntityName>(entity: K, id: string) => Promise<void>;
   toggleGroceryItem: (item: GroceryItem) => Promise<void>;
@@ -297,6 +300,12 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
     });
   }, [state.household, store]);
 
+  const updateBill = useCallback(
+    (id: string, data: BillChanges): Promise<Bill> =>
+      store.transact(['bills', 'billPayments'], (tx) => editBill(tx, id, data)),
+    [store]
+  );
+
   const deleteRecord = useCallback(async <K extends EntityName>(entity: K, id: string) => {
     try {
       const result = await store.transact(deletionEntities(entity), (tx) => deleteWithHistory(tx, entity, id));
@@ -488,6 +497,7 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
         setTheme,
         updateHouseholdName,
         saveRecord,
+        updateBill,
         saveChore,
         deleteRecord,
         toggleGroceryItem,

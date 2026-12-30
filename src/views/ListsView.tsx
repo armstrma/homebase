@@ -5,6 +5,13 @@ import { todayIso, addDays } from '../lib/dates';
 import { EmptyState } from '../components/EmptyState';
 import { formatQty } from '../lib/format';
 
+function showGroceryQuantity(quantity: string): boolean {
+  const value = quantity.trim();
+  if (!value) return false;
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(value)) return Number(value) > 1;
+  return true;
+}
+
 export const ListsView: React.FC = () => {
   const {
     groceryItems,
@@ -64,10 +71,11 @@ export const ListsView: React.FC = () => {
       return ia - ib;
     });
 
+    const done = (g: { items: typeof groceryItems }) => Number(g.items.every((i) => i.checked));
     return keys.map((k) => ({
       store: k,
       items: (map.get(k) ?? []).sort((a, b) => Number(a.checked) - Number(b.checked) || a.name.localeCompare(b.name)),
-    }));
+    })).sort((a, b) => done(a) - done(b));
   }, [groceryItems, filterStore]);
 
   const weekOut = addDays(todayIso(), 7);
@@ -160,9 +168,11 @@ export const ListsView: React.FC = () => {
           <section className="store-group" key={group.store}>
             <h2 className="store-group-title">
               <span>{group.store}</span>
-              <span className="muted num text-sm">
-                {group.items.filter((i) => !i.checked).length} remaining
-              </span>
+              {group.items.some((i) => !i.checked) && (
+                <span className="muted num text-sm">
+                  {group.items.filter((i) => !i.checked).length} remaining
+                </span>
+              )}
             </h2>
             <div className="list">
               {group.items.map((item) => (
@@ -179,9 +189,9 @@ export const ListsView: React.FC = () => {
                       <span className={`list-row-title ${item.checked ? 'checked' : ''}`}>
                         {item.name}
                       </span>
-                      {(item.quantity || item.notes || item.restocked) && (
+                      {(showGroceryQuantity(item.quantity) || item.notes || item.restocked) && (
                         <span className="list-row-meta">
-                          {item.quantity && <span className="num">{item.quantity}</span>}
+                          {showGroceryQuantity(item.quantity) && <span className="num">{item.quantity}</span>}
                           {item.notes && <span>{item.notes}</span>}
                           {item.restocked && <span>Added to inventory</span>}
                         </span>

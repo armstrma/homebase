@@ -530,36 +530,6 @@ a {
   flex-shrink: 0;
 }
 
-/* Summary Strip */
-.summary-strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 16px;
-  padding: 12px 0 16px;
-  margin-bottom: 24px;
-  border-bottom: 1px solid var(--border);
-}
-
-.summary-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.summary-label {
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 16px;
-  letter-spacing: 0.02em;
-  color: var(--text-muted);
-}
-
-.summary-value {
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 24px;
-}
-
 /* Status text */
 .status-overdue {
   color: var(--danger);
@@ -1322,4 +1292,86 @@ button:disabled {
 }
 .depreciation-table .data-table td:first-child {
   white-space: nowrap;
+}
+
+.qty-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (min-width: 768px) {
+  .inventory-row {
+    align-items: center;
+  }
+}
+
+@media (max-width: 767px) {
+  .qty-stepper {
+    display: none;
+  }
+
+  .list-row.inventory-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto;
+    column-gap: 12px;
+    row-gap: 4px;
+    align-items: center;
+  }
+
+  .inventory-row > .list-row-main {
+    display: contents;
+  }
+
+  .inventory-row .list-row-title {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .inventory-row .list-row-meta {
+    margin-top: 0;
+    grid-column: 1 / -1;
+  }
+
+  .inventory-row .inventory-meta {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .inventory-row .inventory-status {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+
+  .inventory-row > .list-row-actions {
+    grid-column: 2;
+    grid-row: 2;
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    gap: 4px;
+  }
+
+  .inventory-row .list-row-actions .btn-ghost {
+    padding-right: 4px;
+    padding-left: 8px;
+  }
+}
+
+@media (min-width: 768px) {
+  .inventory-row > .list-row-main {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+
+  .inventory-row .list-row-title {
+    flex-basis: 100%;
+  }
+
+  .inventory-row .list-row-meta,
+  .inventory-row .inventory-status {
+    margin-top: 0;
+  }
 }

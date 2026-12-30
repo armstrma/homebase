@@ -11,7 +11,7 @@ import type {
   NavSection,
   UpkeepTask,
 } from '../types/models';
-import { addDays, addMonthsClamped, diffDays, formatCadence, formatCurrency, formatInterval, formatTimeRange, todayIso } from './dates';
+import { addDays, addMonthsClamped, diffDays, formatBillCadence, formatCadence, formatCurrency, formatInterval, formatTimeRange, todayIso } from './dates';
 import { assigneesOf, settlementOf } from './activity';
 import { formatQty } from './format';
 
@@ -352,13 +352,7 @@ export function entryCadence(entry: CalendarEntry, data: CalendarData): string {
     case 'bill': {
       const b = data.bills.find((x) => x.id === entry.sourceId);
       if (!b) return '';
-      switch (b.recurrence) {
-        case 'monthly': return 'Every month';
-        case 'quarterly': return 'Every 3 months';
-        case 'annual': return 'Every year';
-        case 'one-time': return '';
-      }
-      return '';
+      return b.recurrence === 'one-time' ? '' : formatBillCadence(b.recurrence);
     }
     case 'purchase': {
       const i = data.inventoryItems.find((x) => x.id === entry.sourceId);

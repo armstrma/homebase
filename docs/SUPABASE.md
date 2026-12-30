@@ -1,5 +1,14 @@
 # Hosting Homebase on Supabase
 
+## Migration checklist
+
+1. Create the tables for the current schema, version 3, including the version 2 and version 3 additions below.
+2. Resolve duplicates before creating the unique indexes: one open grocery line per inventory item, and one active chore assignment per chore and member.
+3. Keep monetary amounts as integer cents, calendar dates as `YYYY-MM-DD`, and timestamps as ISO 8601 UTC.
+4. Keep `sequence` and the `previous*` undo columns on `completions` and `bill_payments` as plain columns.
+5. Keep one-time bill settlement derived from bill payments; do not add a settlement column.
+6. Implement `SupabaseDataStore` against the existing `DataStore` interface, including `transact` and `subscribe`, so the views do not need to change.
+
 Homebase v1 runs completely offline in the browser using `IndexedDbDataStore`. Every entity and persistence call is already structured behind the async `DataStore` interface (`src/store/dataStore.ts`) so a `SupabaseDataStore` adapter can be plugged in with no component rewrites:
 
 - Every record uses a client-generated UUID v4 (`id`), a `householdId` foreign key, ISO-8601 `createdAt` / `updatedAt` timestamps, and soft deletes via `deletedAt`.
@@ -379,7 +388,7 @@ Before creating the unique open-grocery index on an existing database, resolve a
 IndexedDB version 2 keeps the original database name `homebase_db_v1` so existing browser data is upgraded in place. The same migration runs for the localStorage fallback and for imported version-1 JSON backups. It moves `UpkeepTask.history`, `Chore.history`, `Bill.paymentHistory`, and `Chore.assigneeIds` into `completions`, `billPayments`, and `choreAssignees`, removing the nested fields from parent records. Existing history and payment IDs are preserved. Version-2 snapshots must contain all eleven entity arrays. Imports are validated before any stored data is replaced.
 
 - `completions`: `sourceType` and `sourceId` identify a chore or upkeep task. In Postgres these map to `source_type` and the corresponding `chore_id` or `upkeep_task_id`, allowing actual foreign keys. History is displayed newest first by `doneAt` (completions) or `paidAt` (payments), then `createdAt`, with `sequence` only as a local tie-breaker. `sequence` is a per-device counter and must not have a unique index. `previousNextDueAt`, `previousLastDoneAt`, and `previousAssigneeIndex` support undo and are null for migrated v1 entries. `supplyInventoryItemId` and `supplyDeducted` record the exact inventory consumed. Completions retain the inventory reference even if the routine's supply link is later cleared, so undo can return the consumed quantity.
-- `billPayments`: one active payment per bill and due date. Migrated v1 payments have a null `due_date` because v1 did not store it. Soft-deleting a bill retains its payments. Undoing a payment soft-deletes that payment, allowing the same due date to be paid again. A one-time bill is settled when an active payment has the same `billId` and a `dueDate` equal to the bill's `nextDueAt`. Settled status is derived, not stored, and needs no schema change; settled bills remain in payment history but are excluded from due items and calendar exports.
+- `billPayments`: one active payment per bill and due date. Migrated v1 payments have a null `due_date` because v1 did not store it. Soft-deleting a bill retains its payments. Undoing a payment soft-deletes that payment, allowing the same due date to be paid again. A one-time bill is settled when an active payment has the same `billId` and either a `dueDate` equal to the bill's `nextDueAt` or a null `dueDate` from version 1. Editing the date of a settled one-time bill updates that bill and its settling payment in one transaction. In Postgres, `unique (bill_id, due_date)` treats null values as distinct by default, so several migrated version-1 payments with a null `due_date` can be imported without conflict. The draft index also excludes null due dates. Settled status is derived, not stored, and needs no schema change; settled bills remain in payment history but are excluded from due items and calendar exports.
 - `choreAssignees`: `position` is the zero-based rotation order. Editing a chore saves the chore and its assignment rows in one transaction.
 - `upkeepTasks` and `chores`: `supplyInventoryItemId` and `supplyQuantity` default to null when absent. Deleting an inventory item clears these links; undoing the deletion restores links that have not been replaced.
 - Child history and assignment rows remain stored when their parent is soft-deleted, and reappear if the parent is restored. Completions and payments are no longer truncated to the previous 50 or 60 entries.
@@ -572,7 +581,7 @@ alter table public.assets
    - In `softDelete(entity, id)`, call `.from(table).update({ deleted_at: now, updated_at: now }).eq('id', id)`.
    - Implement `transact(entities, fn)` with a Postgres RPC function that runs in one database transaction, uses `security invoker` (so RLS still applies), and locks the affected household rows. Do not implement it as separate upsert requests.
    - Generate groceries, check or uncheck linked grocery lines, and delete inventory or restore a deletion must each commit the grocery and inventory writes together. Apply the same rules as `src/lib/restock.ts`.
-   - Completing a routine must write its completion, advance the routine, deduct any linked supply, and generate restock lines in one transaction. Paying a bill must write the payment and advance the bill together. Undo reverses each action in one transaction. Apply `src/lib/activity.ts`. Deleting inventory must also clear supply links on chores and upkeep tasks.
+   - Completing a routine must write its completion, advance the routine, deduct any linked supply, and generate restock lines in one transaction. Paying a bill must write the payment and advance the bill together. Changing the date of a settled one-time bill must update the bill and its settling payment together. Undo reverses each action in one transaction. Apply `src/lib/activity.ts`. Deleting inventory must also clear supply links on chores and upkeep tasks.
    - Map `completions.sourceId` to `chore_id` or `upkeep_task_id` according to `sourceType`. Import parent rows before child rows when restoring a backup.
    - In `subscribe(listener)`, attach a Supabase Realtime channel listening to `postgres_changes` filtered by `household_id=eq.${householdId}` and invoke `listener()`.
 4. **Add Auth & Household onboarding**:
