@@ -7,16 +7,8 @@ import type {
   ThemeMode,
 } from '../types/models';
 
-export const ENTITY_NAMES: EntityName[] = [
-  'members',
-  'calendarEvents',
-  'groceryItems',
-  'upkeepTasks',
-  'chores',
-  'bills',
-  'inventoryItems',
-  'assets',
-];
+import { ENTITY_NAMES, SCHEMA_VERSION, parseSnapshot, upgradeEntities, type RawEntities } from './migrations';
+export { ENTITY_NAMES };
 
 export interface DataStore {
   getHousehold(): Promise<Household>;
@@ -30,7 +22,7 @@ export interface DataStore {
   /** Runs a synchronous read-modify-write callback and commits all changes atomically. */
   transact<T>(entities: EntityName[], fn: (tx: StoreTransaction) => T): Promise<T>;
   exportSnapshot(): Promise<HouseholdSnapshot>;
-  importSnapshot(snapshot: HouseholdSnapshot): Promise<void>;
+  importSnapshot(snapshot: unknown): Promise<void>;
   clearAll(): Promise<void>;
   subscribe(listener: () => void): () => void;
 }
@@ -62,7 +54,7 @@ export function touchRecord<T extends BaseRecord>(record: T): T {
 }
 
 const DB_NAME = 'homebase_db_v1';
-const DB_VERSION = 1;
+const DB_VERSION = SCHEMA_VERSION;
 const META_STORE = 'meta';
 const FALLBACK_KEY = 'homebase_fallback_v1';
 
@@ -72,20 +64,17 @@ interface FallbackState {
   entities: { [K in EntityName]: Record<string, EntityMap[K]> };
 }
 
-function emptyFallbackState(): FallbackState {
+interface FallbackStateV2 extends FallbackState {
+  version?: number;
+}
+
+function emptyFallbackState(): FallbackStateV2 {
+  const entities = Object.fromEntries(ENTITY_NAMES.map((name) => [name, {}])) as FallbackState['entities'];
   return {
+    version: DB_VERSION,
     household: null,
     theme: 'system',
-    entities: {
-      members: {},
-      calendarEvents: {},
-      groceryItems: {},
-      upkeepTasks: {},
-      chores: {},
-      bills: {},
-      inventoryItems: {},
-      assets: {},
-    },
+    entities,
   };
 }
 
@@ -120,15 +109,18 @@ export class IndexedDbDataStore implements DataStore {
 
   private openDb(): Promise<IDBDatabase | null> {
     if (this.dbPromise) return this.dbPromise;
-    this.dbPromise = new Promise((resolve) => {
+    this.dbPromise = new Promise((resolve, reject) => {
       if (typeof indexedDB === 'undefined') {
         resolve(null);
         return;
       }
       try {
         const req = indexedDB.open(DB_NAME, DB_VERSION);
-        req.onupgradeneeded = () => {
+        let migrationFailed = false;
+        let migrationError: unknown = null;
+        req.onupgradeneeded = (event) => {
           const db = req.result;
+          const tx = req.transaction!;
           if (!db.objectStoreNames.contains(META_STORE)) {
             db.createObjectStore(META_STORE, { keyPath: 'key' });
           }
@@ -138,9 +130,51 @@ export class IndexedDbDataStore implements DataStore {
               store.createIndex('householdId', 'householdId', { unique: false });
             }
           }
+          const oldVersion = event.oldVersion;
+          if (oldVersion === 0 || oldVersion >= DB_VERSION) return;
+
+          const data: RawEntities = {};
+          let pending = ENTITY_NAMES.length;
+          for (const name of ENTITY_NAMES) {
+            const get = tx.objectStore(name).getAll();
+            get.onsuccess = () => {
+              data[name] = get.result;
+              pending -= 1;
+              if (pending !== 0) return;
+              try {
+                const upgraded = upgradeEntities(data, oldVersion);
+                for (const entity of ENTITY_NAMES) {
+                  const before = data[entity] ?? [];
+                  const after = upgraded[entity] ?? [];
+                  if (JSON.stringify(before) === JSON.stringify(after)) continue;
+                  const store = tx.objectStore(entity);
+                  for (const row of after) store.put(row);
+                }
+              } catch (error) {
+                migrationFailed = true;
+                migrationError = error;
+                tx.abort();
+              }
+            };
+          }
         };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(null);
+        req.onsuccess = () => {
+          const db = req.result;
+          db.onversionchange = () => {
+            db.close();
+            this.dbPromise = null;
+          };
+          resolve(db);
+        };
+        req.onerror = (event) => {
+          if (migrationFailed) {
+            // Do not silently open an empty fallback household after a failed migration.
+            event.preventDefault();
+            reject(migrationError ?? req.error);
+            return;
+          }
+          resolve(null);
+        };
       } catch {
         resolve(null);
       }
@@ -149,19 +183,35 @@ export class IndexedDbDataStore implements DataStore {
   }
 
   private readFallback(): FallbackState {
+    let parsed: Partial<FallbackStateV2>;
     try {
       const raw = globalThis.localStorage?.getItem(FALLBACK_KEY);
       if (!raw) return emptyFallbackState();
-      const parsed = JSON.parse(raw) as Partial<FallbackState>;
-      const base = emptyFallbackState();
-      return {
-        household: parsed.household ?? null,
-        theme: parsed.theme ?? 'system',
-        entities: { ...base.entities, ...(parsed.entities ?? {}) },
-      };
+      parsed = JSON.parse(raw) as Partial<FallbackStateV2>;
     } catch {
       return emptyFallbackState();
     }
+    const base = emptyFallbackState();
+    const state: FallbackStateV2 = {
+      version: DB_VERSION,
+      household: parsed.household ?? null,
+      theme: parsed.theme ?? 'system',
+      entities: { ...base.entities, ...(parsed.entities ?? {}) },
+    };
+    const version = parsed.version ?? 1;
+    if (version > DB_VERSION) throw new Error('This household data was saved by a newer version of Homebase.');
+    if (version < DB_VERSION) {
+      const rawEntities = Object.fromEntries(
+        ENTITY_NAMES.map((name) => [name, Object.values(state.entities[name])])
+      ) as RawEntities;
+      const upgraded = upgradeEntities(rawEntities, version);
+      for (const name of ENTITY_NAMES) {
+        (state.entities as unknown as Record<string, unknown>)[name] =
+          Object.fromEntries((upgraded[name] ?? []).map((row) => [row.id, row]));
+      }
+      this.writeFallback(state);
+    }
+    return state;
   }
 
   private writeFallback(state: FallbackState): void {
@@ -401,55 +451,50 @@ export class IndexedDbDataStore implements DataStore {
   }
 
   async exportSnapshot(): Promise<HouseholdSnapshot> {
-    const [
-      household,
-      members,
-      calendarEvents,
-      groceryItems,
-      upkeepTasks,
-      chores,
-      bills,
-      inventoryItems,
-      assets,
-    ] = await Promise.all([
-      this.getHousehold(),
-      this.list('members', { includeDeleted: true }),
-      this.list('calendarEvents', { includeDeleted: true }),
-      this.list('groceryItems', { includeDeleted: true }),
-      this.list('upkeepTasks', { includeDeleted: true }),
-      this.list('chores', { includeDeleted: true }),
-      this.list('bills', { includeDeleted: true }),
-      this.list('inventoryItems', { includeDeleted: true }),
-      this.list('assets', { includeDeleted: true }),
-    ]);
-
-    return {
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      household,
-      members,
-      calendarEvents,
-      groceryItems,
-      upkeepTasks,
-      chores,
-      bills,
-      inventoryItems,
-      assets,
-    };
+    const db = await this.openDb();
+    if (!db) {
+      const household = await this.getHousehold();
+      const fb = this.readFallback();
+      const entities = Object.fromEntries(
+        ENTITY_NAMES.map((name) => [name, Object.values(fb.entities[name])])
+      );
+      return structuredClone({
+        ...entities,
+        version: 2,
+        exportedAt: new Date().toISOString(),
+        household,
+      }) as unknown as HouseholdSnapshot;
+    }
+    const household = await this.getHousehold();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction([META_STORE, ...ENTITY_NAMES], 'readonly');
+      const snapshot: Record<string, unknown> = {
+        version: 2,
+        exportedAt: new Date().toISOString(),
+        household,
+      };
+      for (const name of ENTITY_NAMES) {
+        const req = tx.objectStore(name).getAll();
+        req.onsuccess = () => { snapshot[name] = req.result; };
+      }
+      const meta = tx.objectStore(META_STORE).get('household');
+      meta.onsuccess = () => {
+        if (meta.result?.value) snapshot.household = meta.result.value;
+      };
+      tx.oncomplete = () => resolve(snapshot as unknown as HouseholdSnapshot);
+      tx.onabort = () => reject(tx.error ?? new Error('Could not export household data.'));
+    });
   }
 
-  async importSnapshot(snapshot: HouseholdSnapshot): Promise<void> {
-    if (!snapshot || snapshot.version !== 1 || !snapshot.household?.id) {
-      throw new Error('Invalid Homebase backup file.');
-    }
+  async importSnapshot(input: unknown): Promise<void> {
+    const snapshot = parseSnapshot(input);
     const db = await this.openDb();
     if (!db) {
       const fb = emptyFallbackState();
       fb.household = snapshot.household;
       fb.theme = await this.getTheme();
       for (const name of ENTITY_NAMES) {
-        const list = snapshot[name] ?? [];
-        for (const item of list) {
+        for (const item of snapshot[name]) {
           fb.entities[name][item.id] = item as never;
         }
       }
@@ -460,17 +505,22 @@ export class IndexedDbDataStore implements DataStore {
 
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction([META_STORE, ...ENTITY_NAMES], 'readwrite');
-      tx.objectStore(META_STORE).put({ key: 'household', value: snapshot.household });
-      for (const name of ENTITY_NAMES) {
-        const store = tx.objectStore(name);
-        store.clear();
-        const list = snapshot[name] ?? [];
-        for (const item of list) {
-          store.put(item);
-        }
-      }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('Could not import household data.'));
+      try {
+        tx.objectStore(META_STORE).put({ key: 'household', value: snapshot.household });
+        for (const name of ENTITY_NAMES) {
+          const store = tx.objectStore(name);
+          store.clear();
+          for (const item of snapshot[name]) {
+            store.put(item);
+          }
+        }
+      } catch (error) {
+        tx.abort();
+        reject(error);
+      }
     });
     this.notify();
   }

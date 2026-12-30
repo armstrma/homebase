@@ -49,6 +49,7 @@ export function buildIcsExport(input: {
       lines.push(`DTEND:${isoTimeToIcs(ev.date, endTime)}`);
     }
     lines.push(`SUMMARY:${escapeIcs(ev.title)}`);
+    lines.push('CATEGORIES:Event');
     if (ev.notes) lines.push(`DESCRIPTION:${escapeIcs(ev.notes)}`);
     lines.push('END:VEVENT');
   }
@@ -59,8 +60,9 @@ export function buildIcsExport(input: {
     lines.push(`DTSTAMP:${nowStamp}`);
     lines.push(`DTSTART;VALUE=DATE:${isoToIcsDate(b.nextDueAt)}`);
     lines.push(`DTEND;VALUE=DATE:${isoToIcsDate(addDays(b.nextDueAt, 1))}`);
-    lines.push(`SUMMARY:${escapeIcs(`Bill due: ${b.payee} (${formatCurrency(b.amountCents)})`)}`);
-    lines.push(`DESCRIPTION:${escapeIcs(`${b.autopay ? 'Autopay enabled. ' : ''}${b.notes}`.trim())}`);
+    lines.push('SUMMARY:' + escapeIcs(b.payee));
+    lines.push('CATEGORIES:Bill');
+    lines.push('DESCRIPTION:' + escapeIcs([formatCurrency(b.amountCents), b.autopay ? 'Autopay enabled.' : '', b.notes].filter(Boolean).join(' ')));
     lines.push('END:VEVENT');
   }
 
@@ -70,7 +72,8 @@ export function buildIcsExport(input: {
     lines.push(`DTSTAMP:${nowStamp}`);
     lines.push(`DTSTART;VALUE=DATE:${isoToIcsDate(t.nextDueAt)}`);
     lines.push(`DTEND;VALUE=DATE:${isoToIcsDate(addDays(t.nextDueAt, 1))}`);
-    lines.push(`SUMMARY:${escapeIcs(`Upkeep: ${t.title}`)}`);
+    lines.push('SUMMARY:' + escapeIcs(t.title));
+    lines.push('CATEGORIES:Upkeep');
     if (t.notes) lines.push(`DESCRIPTION:${escapeIcs(t.notes)}`);
     lines.push('END:VEVENT');
   }
@@ -81,7 +84,8 @@ export function buildIcsExport(input: {
     lines.push(`DTSTAMP:${nowStamp}`);
     lines.push(`DTSTART;VALUE=DATE:${isoToIcsDate(c.nextDueAt)}`);
     lines.push(`DTEND;VALUE=DATE:${isoToIcsDate(addDays(c.nextDueAt, 1))}`);
-    lines.push(`SUMMARY:${escapeIcs(`Chore: ${c.title}`)}`);
+    lines.push('SUMMARY:' + escapeIcs(c.title));
+    lines.push('CATEGORIES:Chore');
     if (c.notes) lines.push(`DESCRIPTION:${escapeIcs(c.notes)}`);
     lines.push('END:VEVENT');
   }
@@ -89,10 +93,10 @@ export function buildIcsExport(input: {
   const extra = [
     ...(input.inventoryItems ?? [])
       .filter((inv) => inv.nextRestockAt)
-      .map((inv) => ({ uid: 'purchase-' + inv.id, date: inv.nextRestockAt!, title: 'Buy: ' + inv.name, notes: inv.notes })),
+      .map((inv) => ({ uid: 'purchase-' + inv.id, date: inv.nextRestockAt!, title: inv.name, category: 'Buy', notes: inv.notes })),
     ...(input.assets ?? [])
       .filter((asset) => asset.warrantyExpiresAt)
-      .map((asset) => ({ uid: 'warranty-' + asset.id, date: asset.warrantyExpiresAt!, title: 'Warranty expires: ' + asset.name, notes: asset.notes })),
+      .map((asset) => ({ uid: 'warranty-' + asset.id, date: asset.warrantyExpiresAt!, title: asset.name, category: 'Warranty ends', notes: asset.notes })),
   ];
   for (const item of extra) {
     lines.push('BEGIN:VEVENT');
@@ -101,6 +105,7 @@ export function buildIcsExport(input: {
     lines.push('DTSTART;VALUE=DATE:' + isoToIcsDate(item.date));
     lines.push('DTEND;VALUE=DATE:' + isoToIcsDate(addDays(item.date, 1)));
     lines.push('SUMMARY:' + escapeIcs(item.title));
+    lines.push('CATEGORIES:' + item.category);
     if (item.notes) lines.push('DESCRIPTION:' + escapeIcs(item.notes));
     lines.push('END:VEVENT');
   }

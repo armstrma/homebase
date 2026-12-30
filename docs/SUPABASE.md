@@ -62,9 +62,9 @@ create table public.inventory_items (
   household_id uuid not null references public.households(id) on delete cascade,
   name text not null,
   location text not null default '',
-  quantity integer not null default 0,
+  quantity numeric not null default 0,
   unit text not null default '',
-  reorder_threshold integer not null default 1,
+  reorder_threshold numeric not null default 1,
   preferred_store text not null default 'Other',
   cadence_days integer,
   last_purchased_at date,
@@ -131,8 +131,9 @@ create table public.upkeep_tasks (
   last_done_at date,
   next_due_at date not null,
   asset_id uuid references public.assets(id) on delete set null,
+  supply_inventory_item_id uuid references public.inventory_items(id) on delete set null,
+  supply_quantity numeric check (supply_quantity is null or supply_quantity > 0),
   notes text not null default '',
-  history jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   deleted_at timestamptz
@@ -146,11 +147,11 @@ create table public.chores (
   title text not null,
   recurrence text not null check (recurrence in ('daily', 'weekly', 'biweekly', 'monthly')),
   next_due_at date not null,
-  assignee_ids uuid[] not null default '{}',
   current_assignee_index integer not null default 0,
   last_completed_at date,
+  supply_inventory_item_id uuid references public.inventory_items(id) on delete set null,
+  supply_quantity numeric check (supply_quantity is null or supply_quantity > 0),
   notes text not null default '',
-  history jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   deleted_at timestamptz
@@ -169,12 +170,76 @@ create table public.bills (
   autopay boolean not null default false,
   category text not null default 'Other',
   notes text not null default '',
-  payment_history jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   deleted_at timestamptz
 );
 create index idx_bills_hh_due on public.bills (household_id, next_due_at) where deleted_at is null;
+
+-- 10. Completions (chore and maintenance history)
+create table public.completions (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  source_type text not null check (source_type in ('chore', 'upkeep')),
+  chore_id uuid references public.chores(id) on delete cascade,
+  upkeep_task_id uuid references public.upkeep_tasks(id) on delete cascade,
+  done_at date not null,
+  member_id uuid references public.household_members(id) on delete set null,
+  note text not null default '',
+  previous_next_due_at date,
+  previous_last_done_at date,
+  previous_assignee_index integer,
+  supply_inventory_item_id uuid references public.inventory_items(id) on delete set null,
+  supply_deducted numeric not null default 0 check (supply_deducted >= 0),
+  sequence integer not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  check (
+    (source_type = 'chore' and chore_id is not null and upkeep_task_id is null) or
+    (source_type = 'upkeep' and upkeep_task_id is not null and chore_id is null)
+  )
+);
+create index idx_completions_chore on public.completions (household_id, chore_id);
+create index idx_completions_upkeep on public.completions (household_id, upkeep_task_id);
+create index idx_completions_member on public.completions (member_id);
+create index idx_completions_supply on public.completions (supply_inventory_item_id);
+
+-- 11. Bill payments
+create table public.bill_payments (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  bill_id uuid not null references public.bills(id) on delete restrict,
+  due_date date,
+  paid_at date not null,
+  amount_cents integer not null,
+  note text not null default '',
+  previous_next_due_at date,
+  sequence integer not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+create index idx_bill_payments_hh_paid on public.bill_payments (household_id, paid_at);
+create index idx_bill_payments_bill on public.bill_payments (bill_id);
+create unique index idx_bill_payments_due on public.bill_payments (bill_id, due_date)
+  where deleted_at is null and due_date is not null;
+
+-- 12. Chore assignees
+create table public.chore_assignees (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  chore_id uuid not null references public.chores(id) on delete cascade,
+  member_id uuid not null references public.household_members(id) on delete cascade,
+  position integer not null check (position >= 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+create unique index idx_chore_assignees_active on public.chore_assignees (chore_id, member_id)
+  where deleted_at is null;
+create index idx_chore_assignees_hh on public.chore_assignees (household_id);
+create index idx_chore_assignees_member on public.chore_assignees (member_id);
 
 -- Helper function for RLS: checks whether the authenticated user belongs to a household
 create or replace function public.is_household_member(target_household_id uuid)
@@ -203,6 +268,9 @@ alter table public.assets enable row level security;
 alter table public.upkeep_tasks enable row level security;
 alter table public.chores enable row level security;
 alter table public.bills enable row level security;
+alter table public.completions enable row level security;
+alter table public.bill_payments enable row level security;
+alter table public.chore_assignees enable row level security;
 
 -- Households policies
 create policy "Members can view their household"
@@ -258,11 +326,26 @@ create policy "Members can access bills"
   on public.bills for all to authenticated
   using (public.is_household_member(household_id))
   with check (public.is_household_member(household_id));
+create policy "Members can access completions"
+  on public.completions for all to authenticated
+  using (public.is_household_member(household_id))
+  with check (public.is_household_member(household_id));
+
+create policy "Members can access bill_payments"
+  on public.bill_payments for all to authenticated
+  using (public.is_household_member(household_id))
+  with check (public.is_household_member(household_id));
+
+create policy "Members can access chore_assignees"
+  on public.chore_assignees for all to authenticated
+  using (public.is_household_member(household_id))
+  with check (public.is_household_member(household_id));
+
 ```
 
 ## Inventory restocking and atomic changes
 
-These fields are optional in the local version-1 JSON backup, so v1 backups import without a migration. Map them between camelCase and the snake_case columns above.
+These fields are optional. Version-2 backups include the current data model; version-1 backups are upgraded on import. Map them between camelCase and the snake_case columns above.
 
 - `inventory_items.reorder_quantity`: preferred purchase amount. If absent, the app uses 1, increasing it as needed to bring stock one unit above `reorder_threshold`.
 - `inventory_items.restock_cycle`: `{ "lowHandled": boolean, "recurringHandled": "YYYY-MM-DD" | null }`. Records the low-stock and recurring-purchase cycles already added to groceries. Removing an unpurchased line therefore doesn't recreate it until a new cycle starts.
@@ -287,6 +370,159 @@ alter table public.grocery_items
 
 Before creating the unique open-grocery index on an existing database, resolve any duplicate open grocery lines for the same inventory item.
 
+## Schema version 2: separate history and supply links
+
+IndexedDB version 2 keeps the original database name `homebase_db_v1` so existing browser data is upgraded in place. The same migration runs for the localStorage fallback and for imported version-1 JSON backups. It moves `UpkeepTask.history`, `Chore.history`, `Bill.paymentHistory`, and `Chore.assigneeIds` into `completions`, `billPayments`, and `choreAssignees`, removing the nested fields from parent records. Existing history and payment IDs are preserved. Version-2 snapshots must contain all eleven entity arrays. Imports are validated before any stored data is replaced.
+
+- `completions`: `sourceType` and `sourceId` identify a chore or upkeep task. In Postgres these map to `source_type` and the corresponding `chore_id` or `upkeep_task_id`, allowing actual foreign keys. `sequence` preserves recording order (newest first when descending). `previousNextDueAt`, `previousLastDoneAt`, and `previousAssigneeIndex` support undo and are null for migrated v1 entries. `supplyInventoryItemId` and `supplyDeducted` record the exact inventory consumed. Completions retain the inventory reference even if the routine's supply link is later cleared, so undo can return the consumed quantity.
+- `billPayments`: one active payment per bill and due date. Migrated v1 payments have a null `due_date` because v1 did not store it. Soft-deleting a bill retains its payments. Undoing a payment soft-deletes that payment, allowing the same due date to be paid again.
+- `choreAssignees`: `position` is the zero-based rotation order. Editing a chore saves the chore and its assignment rows in one transaction.
+- `upkeepTasks` and `chores`: `supplyInventoryItemId` and `supplyQuantity` default to null when absent. Deleting an inventory item clears these links; undoing the deletion restores links that have not been replaced.
+- Child history and assignment rows remain stored when their parent is soft-deleted, and reappear if the parent is restored. Completions and payments are no longer truncated to the previous 50 or 60 entries.
+
+To migrate an existing Supabase database, run the following as one transaction:
+
+```sql
+begin;
+
+-- 10. Completions (chore and maintenance history)
+create table public.completions (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  source_type text not null check (source_type in ('chore', 'upkeep')),
+  chore_id uuid references public.chores(id) on delete cascade,
+  upkeep_task_id uuid references public.upkeep_tasks(id) on delete cascade,
+  done_at date not null,
+  member_id uuid references public.household_members(id) on delete set null,
+  note text not null default '',
+  previous_next_due_at date,
+  previous_last_done_at date,
+  previous_assignee_index integer,
+  supply_inventory_item_id uuid references public.inventory_items(id) on delete set null,
+  supply_deducted numeric not null default 0 check (supply_deducted >= 0),
+  sequence integer not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  check (
+    (source_type = 'chore' and chore_id is not null and upkeep_task_id is null) or
+    (source_type = 'upkeep' and upkeep_task_id is not null and chore_id is null)
+  )
+);
+create index idx_completions_chore on public.completions (household_id, chore_id);
+create index idx_completions_upkeep on public.completions (household_id, upkeep_task_id);
+create index idx_completions_member on public.completions (member_id);
+create index idx_completions_supply on public.completions (supply_inventory_item_id);
+
+-- 11. Bill payments
+create table public.bill_payments (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  bill_id uuid not null references public.bills(id) on delete restrict,
+  due_date date,
+  paid_at date not null,
+  amount_cents integer not null,
+  note text not null default '',
+  previous_next_due_at date,
+  sequence integer not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+create index idx_bill_payments_hh_paid on public.bill_payments (household_id, paid_at);
+create index idx_bill_payments_bill on public.bill_payments (bill_id);
+create unique index idx_bill_payments_due on public.bill_payments (bill_id, due_date)
+  where deleted_at is null and due_date is not null;
+
+-- 12. Chore assignees
+create table public.chore_assignees (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  chore_id uuid not null references public.chores(id) on delete cascade,
+  member_id uuid not null references public.household_members(id) on delete cascade,
+  position integer not null check (position >= 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+create unique index idx_chore_assignees_active on public.chore_assignees (chore_id, member_id)
+  where deleted_at is null;
+create index idx_chore_assignees_hh on public.chore_assignees (household_id);
+create index idx_chore_assignees_member on public.chore_assignees (member_id);
+
+
+insert into public.completions
+  (id, household_id, source_type, upkeep_task_id, done_at, note, sequence, created_at, updated_at)
+select (h.value->>'id')::uuid, t.household_id, 'upkeep', t.id,
+       (h.value->>'doneAt')::date, coalesce(h.value->>'note', ''),
+       (jsonb_array_length(t.history) - h.ordinality + 1)::integer, t.created_at, t.updated_at
+from public.upkeep_tasks t
+cross join lateral jsonb_array_elements(t.history) with ordinality as h(value, ordinality);
+
+insert into public.completions
+  (id, household_id, source_type, chore_id, done_at, member_id, sequence, created_at, updated_at)
+select (h.value->>'id')::uuid, c.household_id, 'chore', c.id,
+       (h.value->>'doneAt')::date, (h.value->>'memberId')::uuid,
+       (jsonb_array_length(c.history) - h.ordinality + 1)::integer, c.created_at, c.updated_at
+from public.chores c
+cross join lateral jsonb_array_elements(c.history) with ordinality as h(value, ordinality);
+
+insert into public.chore_assignees (household_id, chore_id, member_id, position)
+select household_id, chore_id, member_id, (row_number() over (partition by chore_id order by first_position) - 1)::integer
+from (
+  select c.household_id, c.id as chore_id, a.member_id, min(a.ordinality) as first_position
+  from public.chores c
+  cross join lateral unnest(c.assignee_ids) with ordinality as a(member_id, ordinality)
+  group by c.household_id, c.id, a.member_id
+) assignments;
+
+insert into public.bill_payments
+  (id, household_id, bill_id, paid_at, amount_cents, note, sequence, created_at, updated_at)
+select (h.value->>'id')::uuid, b.household_id, b.id,
+       (h.value->>'paidAt')::date, (h.value->>'amountCents')::integer,
+       coalesce(h.value->>'note', ''),
+       (jsonb_array_length(b.payment_history) - h.ordinality + 1)::integer, b.created_at, b.updated_at
+from public.bills b
+cross join lateral jsonb_array_elements(b.payment_history) with ordinality as h(value, ordinality);
+
+alter table public.upkeep_tasks
+  drop column history,
+  add column supply_inventory_item_id uuid references public.inventory_items(id) on delete set null,
+  add column supply_quantity numeric check (supply_quantity is null or supply_quantity > 0);
+alter table public.chores
+  drop column history,
+  drop column assignee_ids,
+  add column supply_inventory_item_id uuid references public.inventory_items(id) on delete set null,
+  add column supply_quantity numeric check (supply_quantity is null or supply_quantity > 0);
+alter table public.bills drop column payment_history;
+
+alter table public.inventory_items
+  alter column quantity type numeric,
+  alter column reorder_threshold type numeric;
+
+alter table public.completions enable row level security;
+alter table public.bill_payments enable row level security;
+alter table public.chore_assignees enable row level security;
+
+create policy "Members can access completions"
+  on public.completions for all to authenticated
+  using (public.is_household_member(household_id))
+  with check (public.is_household_member(household_id));
+
+create policy "Members can access bill_payments"
+  on public.bill_payments for all to authenticated
+  using (public.is_household_member(household_id))
+  with check (public.is_household_member(household_id));
+
+create policy "Members can access chore_assignees"
+  on public.chore_assignees for all to authenticated
+  using (public.is_household_member(household_id))
+  with check (public.is_household_member(household_id));
+
+
+commit;
+```
+
 ## 2. Steps to Add `SupabaseDataStore` + Auth
 
 1. **Install the client**:
@@ -305,6 +541,8 @@ Before creating the unique open-grocery index on an existing database, resolve a
    - In `softDelete(entity, id)`, call `.from(table).update({ deleted_at: now, updated_at: now }).eq('id', id)`.
    - Implement `transact(entities, fn)` with a Postgres RPC function that runs in one database transaction, uses `security invoker` (so RLS still applies), and locks the affected household rows. Do not implement it as separate upsert requests.
    - Generate groceries, check or uncheck linked grocery lines, and delete inventory or restore a deletion must each commit the grocery and inventory writes together. Apply the same rules as `src/lib/restock.ts`.
+   - Completing a routine must write its completion, advance the routine, deduct any linked supply, and generate restock lines in one transaction. Paying a bill must write the payment and advance the bill together. Undo reverses each action in one transaction. Apply `src/lib/activity.ts`. Deleting inventory must also clear supply links on chores and upkeep tasks.
+   - Map `completions.sourceId` to `chore_id` or `upkeep_task_id` according to `sourceType`. Import parent rows before child rows when restoring a backup.
    - In `subscribe(listener)`, attach a Supabase Realtime channel listening to `postgres_changes` filtered by `household_id=eq.${householdId}` and invoke `listener()`.
 4. **Add Auth & Household onboarding**:
    - Wrap `HomebaseProvider` with a lightweight Auth gate using `supabase.auth.signInWithOtp` (magic link) or email/password.

@@ -3,6 +3,7 @@ import { useHomebase } from './store/HomebaseContext';
 import type { NavSection } from './types/models';
 import type { CalendarSource } from './lib/calendar';
 import { Modal } from './components/Modal';
+import { formatQty } from './lib/format';
 import { NavigationContext, parseRoute, routeHash, type Route } from './lib/navigation';
 import { TodayView } from './views/TodayView';
 import { CalendarView } from './views/CalendarView';
@@ -26,7 +27,7 @@ const NAV_ITEMS: { id: NavSection; label: string }[] = [
 const MORE_SECTIONS: NavSection[] = ['chores', 'bills', 'stuff', 'settings'];
 
 export const App: React.FC = () => {
-  const { loading, household, clearAllData, deletion, undoDeletion, dismissDeletion, storageError, dismissStorageError } = useHomebase();
+  const { shortage, loading, household, clearAllData, deletion, undoDeletion, dismissDeletion, storageError, dismissStorageError } = useHomebase();
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.hash));
   const section = route.section;
 
@@ -227,9 +228,30 @@ export const App: React.FC = () => {
           })}
         </div>
       </Modal>
+      <Modal
+        open={Boolean(shortage)}
+        title="Not enough stock"
+        onClose={() => shortage?.resolve(false)}
+      >
+        {shortage && (
+          <div>
+            <p style={{ marginTop: 0 }}>
+              {shortage.label} needs {formatQty(shortage.requested, shortage.item.unit)} of {shortage.item.name}.{' '}
+              {formatQty(shortage.item.quantity, shortage.item.unit)} left.
+            </p>
+            <div className="modal-footer">
+              <button type="button" className="btn" onClick={() => shortage.resolve(false)}>Cancel</button>
+              <button type="button" className="btn btn-primary" onClick={() => shortage.resolve(true)}>
+                Complete and set stock to 0
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       {deletion && (
         <div className="undo-bar" role="status">
-          <span className="undo-text">Deleted “{deletion.label}”.</span>
+          <span className="undo-text">{deletion.label}</span>
           <button type="button" className="btn btn-sm" onClick={() => void undoDeletion()}>
             Undo
           </button>

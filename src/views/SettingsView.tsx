@@ -3,8 +3,9 @@ import { useHomebase } from '../store/HomebaseContext';
 import type { HouseholdSnapshot, MemberRole, ThemeMode } from '../types/models';
 import { todayIso } from '../lib/dates';
 import { triggerDownload } from '../lib/ics';
+import { MEMBER_COLORS } from '../lib/format';
 
-const MEMBER_COLORS = ['#1F5E4B', '#4A5D73', '#7A543E', '#5B507A', '#3D6B6B'];
+
 
 export const SettingsView: React.FC = () => {
   const {

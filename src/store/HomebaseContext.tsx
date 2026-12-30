@@ -2,7 +2,10 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import type {
   Asset,
   Bill,
+  BillPayment,
   CalendarEvent,
+  ChoreAssignee,
+  Completion,
   Chore,
   EntityMap,
   EntityName,
@@ -14,7 +17,16 @@ import type {
   ThemeMode,
   UpkeepTask,
 } from '../types/models';
-import { addDays, addInterval, nextBillDueDate, nextChoreDueDate, todayIso } from '../lib/dates';
+import { addDays, todayIso } from '../lib/dates';
+import {
+  ACTIVITY_ENTITIES,
+  completeRoutine,
+  payBill,
+  undoActivity,
+  writeAssignees,
+  type ActivityUndo,
+  type Shortage,
+} from '../lib/activity';
 import { buildDemoSnapshot } from '../lib/demoData';
 import { createBaseRecord, defaultDataStore, type DataStore } from './dataStore';
 import {
@@ -25,6 +37,7 @@ import {
   reconcileRestocks,
   restoreDeletion,
   setGroceryChecked,
+  validateSupplyLink,
   type Deletion,
 } from '../lib/restock';
 
@@ -40,7 +53,13 @@ interface HomebaseState {
   bills: Bill[];
   inventoryItems: InventoryItem[];
   assets: Asset[];
+  completions: Completion[];
+  billPayments: BillPayment[];
+  choreAssignees: ChoreAssignee[];
 }
+
+type SaveData<K extends EntityName> =
+  Omit<EntityMap[K], 'id' | 'householdId' | 'createdAt' | 'updatedAt' | 'deletedAt'> & { id?: string };
 
 interface HomebaseContextValue extends HomebaseState {
   setTheme: (mode: ThemeMode) => Promise<void>;
@@ -49,6 +68,7 @@ interface HomebaseContextValue extends HomebaseState {
     entity: K,
     data: Omit<EntityMap[K], 'id' | 'householdId' | 'createdAt' | 'updatedAt' | 'deletedAt'> & { id?: string }
   ) => Promise<EntityMap[K]>;
+  saveChore: (data: SaveData<'chores'>, assigneeIds: string[]) => Promise<Chore>;
   deleteRecord: <K extends EntityName>(entity: K, id: string) => Promise<void>;
   toggleGroceryItem: (item: GroceryItem) => Promise<void>;
   clearCheckedGroceries: () => Promise<void>;
@@ -57,7 +77,8 @@ interface HomebaseContextValue extends HomebaseState {
   markBillPaid: (bill: Bill, amountCents?: number, note?: string, paidAt?: string) => Promise<void>;
   addInventoryToGrocery: (item: InventoryItem) => Promise<void>;
   adjustInventoryQuantity: (item: InventoryItem, delta: number) => Promise<void>;
-  deletion: Deletion | null;
+  deletion: { label: string } | null;
+  shortage: (Shortage & { resolve: (confirmed: boolean) => void }) | null;
   undoDeletion: () => Promise<void>;
   dismissDeletion: () => void;
   storageError: string | null;
@@ -70,6 +91,10 @@ interface HomebaseContextValue extends HomebaseState {
 }
 
 const HomebaseContext = createContext<HomebaseContextValue | null>(null);
+
+type UndoState =
+  | { type: 'deletion'; deletion: Deletion; label: string }
+  | { type: 'activity'; activity: ActivityUndo; label: string };
 
 export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.ReactNode }> = ({
   store = defaultDataStore,
@@ -87,9 +112,14 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
     bills: [],
     inventoryItems: [],
     assets: [],
+  completions: [],
+  billPayments: [],
+  choreAssignees: [],
   });
 
-  const [deletion, setDeletion] = useState<Deletion | null>(null);
+  const [undoState, setUndoState] = useState<UndoState | null>(null);
+  const [shortage, setShortage] = useState<(Shortage & { resolve: (confirmed: boolean) => void }) | null>(null);
+  const pendingActions = useRef(new Map<string, string>());
   const [storageError, setStorageError] = useState<string | null>(null);
 
   const refreshSequence = useRef(0);
@@ -106,6 +136,9 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
       bills,
       inventoryItems,
       assets,
+      completions,
+      billPayments,
+      choreAssignees,
     ] = await Promise.all([
       store.getHousehold(),
       store.getTheme(),
@@ -117,6 +150,9 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
       store.list('bills'),
       store.list('inventoryItems'),
       store.list('assets'),
+      store.list('completions'),
+      store.list('billPayments'),
+      store.list('choreAssignees'),
     ]);
 
     if (sequence !== refreshSequence.current) return;
@@ -132,6 +168,9 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
       bills,
       inventoryItems,
       assets,
+      completions,
+      billPayments,
+      choreAssignees,
     });
   }, [store]);
 
@@ -213,9 +252,20 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
 
   const saveRecord = useCallback(async <K extends EntityName>(
     entity: K,
-    data: Omit<EntityMap[K], 'id' | 'householdId' | 'createdAt' | 'updatedAt' | 'deletedAt'> & { id?: string }
+    data: SaveData<K>
   ): Promise<EntityMap[K]> => {
     const household = state.household ?? (await store.getHousehold());
+    if (entity === 'upkeepTasks') {
+      return store.transact(['upkeepTasks', 'inventoryItems'], (tx) => {
+        const input = data as unknown as SaveData<'upkeepTasks'>;
+        const existing = input.id ? tx.get('upkeepTasks', input.id) : null;
+        const record = validateSupplyLink(tx, (
+          existing ? { ...existing, ...input, deletedAt: null } : { ...input, ...createBaseRecord(household.id) }
+        ) as UpkeepTask);
+        tx.put('upkeepTasks', record);
+        return record as unknown as EntityMap[K];
+      });
+    }
     if (data.id) {
       const existing = await store.get(entity, data.id);
       if (existing) {
@@ -233,10 +283,23 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
     return store.upsert(entity, created);
   }, [state.household, store]);
 
+  const saveChore = useCallback(async (data: SaveData<'chores'>, assigneeIds: string[]): Promise<Chore> => {
+    const household = state.household ?? (await store.getHousehold());
+    return store.transact(['chores', 'choreAssignees', 'inventoryItems'], (tx) => {
+      const existing = data.id ? tx.get('chores', data.id) : null;
+      const chore = validateSupplyLink(tx, (
+        existing ? { ...existing, ...data, deletedAt: null } : { ...data, ...createBaseRecord(household.id) }
+      ) as Chore);
+      tx.put('chores', chore);
+      writeAssignees(tx, chore, assigneeIds);
+      return chore;
+    });
+  }, [state.household, store]);
+
   const deleteRecord = useCallback(async <K extends EntityName>(entity: K, id: string) => {
     try {
       const result = await store.transact(deletionEntities(entity), (tx) => deleteWithHistory(tx, entity, id));
-      if (result) setDeletion(result);
+      if (result) setUndoState({ type: 'deletion', deletion: result, label: 'Deleted “' + result.label + '”.' });
     } catch (error) {
       setStorageError('Could not delete the item. Try deleting it again.');
       throw error;
@@ -244,18 +307,28 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
   }, [store]);
 
   const undoDeletion = useCallback(async () => {
-    if (!deletion) return;
+    if (!undoState) return;
     try {
-      const entities = Array.from(new Set(deletion.records.map((r) => r.entity)));
-      if (entities.includes('groceryItems') && !entities.includes('inventoryItems')) {
-        entities.push('inventoryItems');
+      if (undoState.type === 'activity') {
+        await store.transact(ACTIVITY_ENTITIES, (tx) => undoActivity(tx, undoState.activity, todayIso()));
+      } else {
+        const deletion = undoState.deletion;
+        const entities = Array.from(new Set(deletion.records.map((r) => r.entity)));
+        if ((deletion.clearedSupplies?.length ?? 0) > 0) {
+          for (const entity of ['inventoryItems', 'upkeepTasks', 'chores'] as EntityName[]) {
+            if (!entities.includes(entity)) entities.push(entity);
+          }
+        }
+        if (entities.includes('groceryItems') && !entities.includes('inventoryItems')) {
+          entities.push('inventoryItems');
+        }
+        await store.transact(entities, (tx) => restoreDeletion(tx, deletion, todayIso()));
       }
-      await store.transact(entities, (tx) => restoreDeletion(tx, deletion, todayIso()));
-      setDeletion(null);
+      setUndoState(null);
     } catch {
-      setStorageError('Could not restore the deleted item. Try Undo again.');
+      setStorageError('Could not undo this change. Try Undo again.');
     }
-  }, [deletion, store]);
+  }, [undoState, store]);
 
   const toggleGroceryItem = useCallback(async (item: GroceryItem) => {
     try {
@@ -280,45 +353,68 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
     }
   }, [store]);
 
-  const completeUpkeepTask = useCallback(async (task: UpkeepTask, note = '', doneAt = todayIso()) => {
-    const nextDue = addInterval(doneAt, task.intervalValue, task.intervalUnit);
-    const entry = { id: crypto.randomUUID(), doneAt, note: note.trim() };
-    await store.upsert('upkeepTasks', {
-      ...task,
-      lastDoneAt: doneAt,
-      nextDueAt: nextDue,
-      history: [entry, ...task.history].slice(0, 50),
-    });
+  const complete = useCallback(async (
+    sourceType: 'chore' | 'upkeep',
+    task: Chore | UpkeepTask,
+    note: string,
+    doneAt: string
+  ): Promise<void> => {
+    const key = sourceType + '-' + task.id;
+    if (pendingActions.current.has(key)) return;
+    pendingActions.current.set(key, task.updatedAt);
+    try {
+      let result = await store.transact(ACTIVITY_ENTITIES, (tx) =>
+        completeRoutine(tx, sourceType, task, doneAt, note, todayIso())
+      );
+      if (result.status === 'shortage') {
+        const info = result.shortage;
+        const confirmed = await new Promise<boolean>((resolve) => setShortage({ ...info, resolve }));
+        setShortage(null);
+        if (!confirmed) return;
+        result = await store.transact(ACTIVITY_ENTITIES, (tx) =>
+          completeRoutine(tx, sourceType, task, doneAt, note, todayIso(), true)
+        );
+      }
+      if (result.status === 'done') {
+        setUndoState({
+          type: 'activity',
+          activity: result.undo,
+          label: 'Completed “' + result.undo.label + '”.',
+        });
+      }
+    } catch {
+      setStorageError('Could not complete the task. Try again.');
+    } finally {
+      pendingActions.current.delete(key);
+    }
   }, [store]);
 
-  const completeChore = useCallback(async (chore: Chore, doneAt = todayIso()) => {
-    const currentMemberId = chore.assigneeIds.length > 0
-      ? chore.assigneeIds[chore.currentAssigneeIndex % chore.assigneeIds.length]
-      : null;
-    const nextIndex = chore.assigneeIds.length > 1
-      ? (chore.currentAssigneeIndex + 1) % chore.assigneeIds.length
-      : 0;
-    const nextDue = nextChoreDueDate(doneAt, chore.recurrence);
-    const entry = { id: crypto.randomUUID(), doneAt, memberId: currentMemberId };
-    await store.upsert('chores', {
-      ...chore,
-      lastCompletedAt: doneAt,
-      nextDueAt: nextDue,
-      currentAssigneeIndex: nextIndex,
-      history: [entry, ...chore.history].slice(0, 50),
-    });
-  }, [store]);
+  const completeUpkeepTask = useCallback(
+    (task: UpkeepTask, note = '', doneAt = todayIso()) => complete('upkeep', task, note, doneAt),
+    [complete]
+  );
+
+  const completeChore = useCallback(
+    (chore: Chore, doneAt = todayIso()) => complete('chore', chore, '', doneAt),
+    [complete]
+  );
 
   const markBillPaid = useCallback(async (bill: Bill, amountCents = bill.amountCents, note = '', paidAt = todayIso()) => {
-    const entry = { id: crypto.randomUUID(), paidAt, amountCents, note: note.trim() };
-    const nextDue = bill.recurrence === 'one-time'
-      ? bill.nextDueAt
-      : nextBillDueDate(bill.nextDueAt, bill.recurrence, bill.dueDay);
-    await store.upsert('bills', {
-      ...bill,
-      nextDueAt: nextDue,
-      paymentHistory: [entry, ...bill.paymentHistory].slice(0, 60),
-    });
+    const key = 'bill-' + bill.id;
+    if (pendingActions.current.has(key)) return;
+    pendingActions.current.set(key, bill.updatedAt);
+    try {
+      const result = await store.transact(['bills', 'billPayments'], (tx) =>
+        payBill(tx, bill, amountCents, note, paidAt)
+      );
+      if (result) {
+        setUndoState({ type: 'activity', activity: result, label: 'Recorded payment to “' + result.label + '”.' });
+      }
+    } catch {
+      setStorageError('Could not record the payment. Try again.');
+    } finally {
+      pendingActions.current.delete(key);
+    }
   }, [store]);
 
   const addInventoryToGrocery = useCallback(async (item: InventoryItem) => {
@@ -368,17 +464,17 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
     const household = state.household ?? (await store.getHousehold());
     const snapshot = buildDemoSnapshot(household.id);
     await store.importSnapshot(snapshot);
-    setDeletion(null);
+    setUndoState(null);
   }, [state.household, store]);
 
   const exportSnapshot = useCallback(() => store.exportSnapshot(), [store]);
   const importSnapshot = useCallback(async (snapshot: HouseholdSnapshot) => {
     await store.importSnapshot(snapshot);
-    setDeletion(null);
+    setUndoState(null);
   }, [store]);
   const clearAllData = useCallback(async () => {
     await store.clearAll();
-    setDeletion(null);
+    setUndoState(null);
   }, [store]);
 
   return (
@@ -388,6 +484,7 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
         setTheme,
         updateHouseholdName,
         saveRecord,
+        saveChore,
         deleteRecord,
         toggleGroceryItem,
         clearCheckedGroceries,
@@ -397,9 +494,10 @@ export const HomebaseProvider: React.FC<{ store?: DataStore; children: React.Rea
         addInventoryToGrocery,
         adjustInventoryQuantity,
         markInventoryRestocked,
-        deletion,
+        deletion: undoState ? { label: undoState.label } : null,
+        shortage,
         undoDeletion,
-        dismissDeletion: () => setDeletion(null),
+        dismissDeletion: () => setUndoState(null),
         storageError,
         dismissStorageError: () => setStorageError(null),
         loadDemoHousehold,

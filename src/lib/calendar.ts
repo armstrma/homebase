@@ -3,12 +3,15 @@ import type {
   Bill,
   CalendarEvent,
   Chore,
+  ChoreAssignee,
   InventoryItem,
   Member,
   NavSection,
   UpkeepTask,
 } from '../types/models';
-import { formatCurrency } from './dates';
+import { formatCurrency, formatTimeRange } from './dates';
+import { assigneesOf } from './activity';
+import { formatQty } from './format';
 
 export type CalItemKind = 'event' | 'bill' | 'upkeep' | 'chore' | 'purchase' | 'warranty';
 
@@ -34,7 +37,7 @@ export interface CalendarEntry {
   date: string;
   time: string | null;
   title: string;
-  subtitle: string;
+  details: string[];
   memberId: string | null;
   rawEvent?: CalendarEvent;
 }
@@ -45,6 +48,7 @@ export interface CalendarData {
   bills: Bill[];
   upkeepTasks: UpkeepTask[];
   chores: Chore[];
+  choreAssignees: ChoreAssignee[];
   inventoryItems: InventoryItem[];
   assets: Asset[];
 }
@@ -58,7 +62,7 @@ export function buildCalendarEntries(data: CalendarData): CalendarEntry[] {
     sourceId: string,
     date: string,
     title: string,
-    subtitle: string,
+    details: string[],
     memberId: string | null = null,
     rawEvent?: CalendarEvent
   ) => {
@@ -70,7 +74,7 @@ export function buildCalendarEntries(data: CalendarData): CalendarEntry[] {
       date,
       time: rawEvent && !rawEvent.allDay ? rawEvent.startTime : null,
       title,
-      subtitle,
+      details: details.filter(Boolean),
       memberId: memberId && members.has(memberId) ? memberId : null,
       rawEvent,
     });
@@ -79,33 +83,34 @@ export function buildCalendarEntries(data: CalendarData): CalendarEntry[] {
   for (const ev of data.calendarEvents) {
     const time = ev.allDay || !ev.startTime
       ? 'All day'
-      : ev.startTime + (ev.endTime ? '–' + ev.endTime : '');
+      : formatTimeRange(ev.startTime, ev.endTime);
     const who = ev.memberId ? members.get(ev.memberId) ?? '' : '';
-    add('event', ev.id, ev.date, ev.title, [time, who].filter(Boolean).join(' · '), ev.memberId, ev);
+    add('event', ev.id, ev.date, ev.title, [time, who], ev.memberId, ev);
   }
   for (const b of data.bills) {
-    add('bill', b.id, b.nextDueAt, 'Bill: ' + b.payee,
-      formatCurrency(b.amountCents) + (b.autopay ? ' · Autopay' : ''));
+    add('bill', b.id, b.nextDueAt, b.payee,
+      [formatCurrency(b.amountCents), b.autopay ? 'Autopay' : '']);
   }
   for (const t of data.upkeepTasks) {
-    add('upkeep', t.id, t.nextDueAt, 'Upkeep: ' + t.title, t.category);
+    add('upkeep', t.id, t.nextDueAt, t.title, [t.category]);
   }
   for (const c of data.chores) {
-    const who = c.assigneeIds.length > 0
-      ? c.assigneeIds[c.currentAssigneeIndex % c.assigneeIds.length] ?? null
+    const assignees = assigneesOf(c.id, data.choreAssignees);
+    const who = assignees.length > 0
+      ? assignees[c.currentAssigneeIndex % assignees.length] ?? null
       : null;
-    add('chore', c.id, c.nextDueAt, 'Chore: ' + c.title,
-      (who && members.get(who)) || c.recurrence, who);
+    add('chore', c.id, c.nextDueAt, c.title,
+      [(who && members.get(who)) || c.recurrence], who);
   }
   for (const inv of data.inventoryItems) {
     if (!inv.nextRestockAt) continue;
-    add('purchase', inv.id, inv.nextRestockAt, 'Buy: ' + inv.name,
-      [inv.preferredStore, String(inv.quantity) + ' ' + (inv.unit || 'on hand')].filter(Boolean).join(' · '));
+    add('purchase', inv.id, inv.nextRestockAt, inv.name,
+      [inv.preferredStore, inv.unit ? formatQty(inv.quantity, inv.unit) + ' left' : inv.quantity + ' on hand']);
   }
   for (const asset of data.assets) {
     if (!asset.warrantyExpiresAt) continue;
-    add('warranty', asset.id, asset.warrantyExpiresAt, 'Warranty expires: ' + asset.name,
-      [asset.category, asset.location].filter(Boolean).join(' · '));
+    add('warranty', asset.id, asset.warrantyExpiresAt, asset.name,
+      [asset.category, asset.location]);
   }
 
   return list.sort(
@@ -153,5 +158,16 @@ export function sourceLabel(kind: CalItemKind): string {
     case 'chore': return 'Open chore';
     case 'purchase': return 'Open inventory';
     case 'warranty': return 'Open asset';
+  }
+}
+
+export function kindLabel(kind: CalItemKind): string {
+  switch (kind) {
+    case 'event': return 'Event';
+    case 'bill': return 'Bill';
+    case 'upkeep': return 'Upkeep';
+    case 'chore': return 'Chore';
+    case 'purchase': return 'Buy';
+    case 'warranty': return 'Warranty ends';
   }
 }

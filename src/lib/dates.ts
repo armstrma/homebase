@@ -100,7 +100,7 @@ export function formatCompactDate(iso: string): string {
   if (d.getFullYear() === currentYear) {
     return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   }
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' });
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 export function formatMonthYear(year: number, monthIndex: number): string {
@@ -163,4 +163,26 @@ export function parseDollarsToCents(input: string): number {
   const n = Number.parseFloat(cleaned);
   if (!Number.isFinite(n) || n < 0) return 0;
   return Math.round(n * 100);
+}
+
+const timeFormat = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+
+export function formatTimeRange(start: string, end: string | null): string {
+  const toDate = (value: string) => {
+    const [h, m] = value.split(':').map(Number);
+    return new Date(2026, 0, 1, h || 0, m || 0);
+  };
+  const from = toDate(start);
+  if (!end) return timeFormat.format(from);
+  const to = toDate(end);
+  if (to < from) return timeFormat.format(from) + ' – ' + timeFormat.format(to);
+  return timeFormat.formatRange(from, to);
+}
+
+export function formatCadence(days: number): string {
+  if (days > 0 && days % 30 === 0) {
+    const months = days / 30;
+    return 'Every ' + months + (months === 1 ? ' month' : ' months');
+  }
+  return 'Every ' + days + (days === 1 ? ' day' : ' days');
 }

@@ -6,6 +6,7 @@ import type {
   RestockCycle,
 } from '../types/models';
 import { createBaseRecord, type StoreTransaction } from '../store/dataStore';
+import { formatQty } from './format';
 import { addDays } from './dates';
 
 export const RESTOCK_ENTITIES: EntityName[] = ['inventoryItems', 'groceryItems'];
@@ -14,7 +15,7 @@ export const RESTOCK_LEAD_DAYS = 3;
 const round = (n: number) => Math.round(n * 1000) / 1000;
 
 export function formatPurchaseQuantity(quantity: number, unit: string): string {
-  return unit ? String(quantity) + ' ' + unit : String(quantity);
+  return formatQty(quantity, unit);
 }
 
 export function purchaseQuantity(item: InventoryItem): number {
@@ -255,9 +256,17 @@ export type DeletionRecord = {
   [K in EntityName]: { entity: K; id: string; deletedAt: string };
 }[EntityName];
 
+export interface ClearedSupply {
+  entity: 'upkeepTasks' | 'chores';
+  id: string;
+  supplyInventoryItemId: string;
+  supplyQuantity: number | null;
+}
+
 export interface Deletion {
   label: string;
   records: DeletionRecord[];
+  clearedSupplies?: ClearedSupply[];
 }
 
 function recordLabel(record: object): string {
@@ -284,11 +293,30 @@ export function deleteWithHistory<K extends EntityName>(
 
   remove(entity, id);
 
+  const clearedSupplies: ClearedSupply[] = [];
   if (entity === 'inventoryItems') {
     for (const line of openLines(tx, id)) remove('groceryItems', line.id);
+    for (const task of tx.list('upkeepTasks', { includeDeleted: true })) {
+      if (task.supplyInventoryItemId === id) {
+        clearedSupplies.push({
+          entity: 'upkeepTasks', id: task.id, supplyInventoryItemId: id,
+          supplyQuantity: task.supplyQuantity ?? null,
+        });
+        tx.put('upkeepTasks', { ...task, supplyInventoryItemId: null, supplyQuantity: null });
+      }
+    }
+    for (const chore of tx.list('chores', { includeDeleted: true })) {
+      if (chore.supplyInventoryItemId === id) {
+        clearedSupplies.push({
+          entity: 'chores', id: chore.id, supplyInventoryItemId: id,
+          supplyQuantity: chore.supplyQuantity ?? null,
+        });
+        tx.put('chores', { ...chore, supplyInventoryItemId: null, supplyQuantity: null });
+      }
+    }
   }
 
-  return { label: recordLabel(existing), records };
+  return { label: recordLabel(existing), records, clearedSupplies };
 }
 
 export function restoreDeletion(tx: StoreTransaction, deletion: Deletion, today: string): void {
@@ -307,9 +335,38 @@ export function restoreDeletion(tx: StoreTransaction, deletion: Deletion, today:
     }
     tx.put(d.entity, { ...record, deletedAt: null });
   }
+  for (const link of deletion.clearedSupplies ?? []) {
+    const item = tx.get('inventoryItems', link.supplyInventoryItemId);
+    if (!item || item.deletedAt) continue;
+    if (link.entity === 'chores') {
+      const chore = tx.get('chores', link.id);
+      if (chore && !chore.supplyInventoryItemId) {
+        tx.put('chores', { ...chore, supplyInventoryItemId: item.id, supplyQuantity: link.supplyQuantity });
+      }
+    } else {
+      const task = tx.get('upkeepTasks', link.id);
+      if (task && !task.supplyInventoryItemId) {
+        tx.put('upkeepTasks', { ...task, supplyInventoryItemId: item.id, supplyQuantity: link.supplyQuantity });
+      }
+    }
+  }
+}
+
+export function validateSupplyLink<T extends { supplyInventoryItemId?: string | null; supplyQuantity?: number | null }>(
+  tx: StoreTransaction,
+  record: T
+): T {
+  const id = record.supplyInventoryItemId;
+  if (!id) return record;
+  const item = tx.get('inventoryItems', id);
+  if (!item || item.deletedAt) {
+    return { ...record, supplyInventoryItemId: null, supplyQuantity: null };
+  }
+  return record;
 }
 
 export function deletionEntities(entity: EntityName): EntityName[] {
-  if (entity === 'groceryItems' || entity === 'inventoryItems') return RESTOCK_ENTITIES;
+  if (entity === 'inventoryItems') return [...RESTOCK_ENTITIES, 'upkeepTasks', 'chores'];
+  if (entity === 'groceryItems') return RESTOCK_ENTITIES;
   return [entity];
 }

@@ -12,9 +12,10 @@ import {
 } from '../lib/dates';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
+import { paymentsOf } from '../lib/activity';
 
 export const BillsView: React.FC = () => {
-  const { bills, saveRecord, deleteRecord, markBillPaid } = useHomebase();
+  const { bills, billPayments, saveRecord, deleteRecord, markBillPaid } = useHomebase();
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Bill | null>(null);
@@ -92,7 +93,6 @@ export const BillsView: React.FC = () => {
       autopay,
       category,
       notes: notes.trim(),
-      paymentHistory: editing?.paymentHistory ?? [],
     });
     setModalOpen(false);
   };
@@ -149,9 +149,10 @@ export const BillsView: React.FC = () => {
           {sorted.map((bill) => {
             const due = formatRelativeDue(bill.nextDueAt);
             const expanded = expandedId === bill.id;
+            const payments = paymentsOf(bill.id, billPayments);
             return (
               <div className="list-row" key={bill.id} style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start' }}>
+                <div className="split-row" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start' }}>
                   <div className="list-row-main">
                     <div className="list-row-title">{bill.payee}</div>
                     <div className="list-row-meta">
@@ -182,7 +183,7 @@ export const BillsView: React.FC = () => {
                       className="btn btn-sm"
                       onClick={() => setExpandedId(expanded ? null : bill.id)}
                     >
-                      {expanded ? 'Hide' : `History (${bill.paymentHistory.length})`}
+                      {expanded ? 'Hide' : `History (${payments.length})`}
                     </button>
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(bill)}>
                       Edit
@@ -199,14 +200,14 @@ export const BillsView: React.FC = () => {
                     <div className="section-title" style={{ marginBottom: 6 }}>
                       Payment log
                     </div>
-                    {bill.paymentHistory.length === 0 ? (
+                    {payments.length === 0 ? (
                       <p className="muted" style={{ margin: 0 }}>
                         No payments logged yet.
                       </p>
                     ) : (
                       <div className="list">
-                        {bill.paymentHistory.map((p) => (
-                          <div className="list-row" key={p.id} style={{ padding: '6px 0' }}>
+                        {payments.map((p) => (
+                          <div className="list-row" key={p.id} style={{ padding: '4px 0' }}>
                             <span className="num">{formatShortDate(p.paidAt)}</span>
                             <span className="num">{formatCurrency(p.amountCents)}</span>
                             <span className="muted">{p.note || 'Paid'}</span>

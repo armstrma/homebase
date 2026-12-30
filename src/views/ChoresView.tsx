@@ -5,9 +5,12 @@ import type { Chore, ChoreRecurrence } from '../types/models';
 import { formatRelativeDue, formatShortDate, todayIso } from '../lib/dates';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
+import { SupplyFields, SupplyStatus, fromSupplyDraft, toSupplyDraft } from '../components/SupplyFields';
+import { assigneesOf, completionsOf } from '../lib/activity';
+import { MEMBER_COLORS } from '../lib/format';
 
 export const ChoresView: React.FC = () => {
-  const { chores, members, saveRecord, deleteRecord, completeChore } = useHomebase();
+  const { chores, members, choreAssignees, completions, saveRecord, saveChore, deleteRecord, completeChore } = useHomebase();
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Chore | null>(null);
@@ -16,6 +19,7 @@ export const ChoresView: React.FC = () => {
   const [nextDueAt, setNextDueAt] = useState(todayIso());
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
   const [notes, setNotes] = useState('');
+  const [supply, setSupply] = useState(toSupplyDraft());
 
   const [newMemberName, setNewMemberName] = useState('');
 
@@ -33,6 +37,7 @@ export const ChoresView: React.FC = () => {
     setNextDueAt(todayIso());
     setAssigneeIds(members.map((m) => m.id));
     setNotes('');
+    setSupply(toSupplyDraft());
     setModalOpen(true);
   };
 
@@ -41,8 +46,9 @@ export const ChoresView: React.FC = () => {
     setTitle(chore.title);
     setRecurrence(chore.recurrence);
     setNextDueAt(chore.nextDueAt);
-    setAssigneeIds(chore.assigneeIds);
+    setAssigneeIds(assigneesOf(chore.id, choreAssignees));
     setNotes(chore.notes);
+    setSupply(toSupplyDraft(chore));
     setModalOpen(true);
   };
 
@@ -55,26 +61,25 @@ export const ChoresView: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    await saveRecord('chores', {
+    await saveChore({
       id: editing?.id,
       title: title.trim(),
       recurrence,
       nextDueAt,
-      assigneeIds,
       currentAssigneeIndex: editing
         ? Math.min(editing.currentAssigneeIndex, Math.max(0, assigneeIds.length - 1))
         : 0,
       lastCompletedAt: editing?.lastCompletedAt ?? null,
       notes: notes.trim(),
-      history: editing?.history ?? [],
-    });
+      ...fromSupplyDraft(supply),
+    }, assigneeIds);
     setModalOpen(false);
   };
 
   const handleQuickAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMemberName.trim()) return;
-    const palette = ['#1F5E4B', '#4A5D73', '#7A543E', '#5B507A', '#3D6B6B'];
+    const palette = MEMBER_COLORS;
     await saveRecord('members', {
       name: newMemberName.trim(),
       role: members.length === 0 ? 'owner' : 'adult',
@@ -126,7 +131,7 @@ export const ChoresView: React.FC = () => {
           >
             <input
               className="input"
-              style={{ width: 145, minHeight: 30, padding: '4px 8px', fontSize: 16 }}
+              style={{ width: 160, minHeight: 44, fontSize: 16 }}
               placeholder="Add member..."
               aria-label="New household member name"
               value={newMemberName}
@@ -148,13 +153,14 @@ export const ChoresView: React.FC = () => {
       ) : (
         <div className="list">
           {sorted.map((chore) => {
+            const choreAssigneeIds = assigneesOf(chore.id, choreAssignees);
             const due = formatRelativeDue(chore.nextDueAt);
             const currentId =
-              chore.assigneeIds.length > 0
-                ? chore.assigneeIds[chore.currentAssigneeIndex % chore.assigneeIds.length]
+              choreAssigneeIds.length > 0
+                ? choreAssigneeIds[chore.currentAssigneeIndex % choreAssigneeIds.length]
                 : null;
             const currentMember = currentId ? memberMap.get(currentId) : null;
-            const rotationNames = chore.assigneeIds
+            const rotationNames = choreAssigneeIds
               .map((id) => memberMap.get(id)?.name)
               .filter(Boolean)
               .join(' → ');
@@ -176,8 +182,9 @@ export const ChoresView: React.FC = () => {
                     </span>
                     <span>{chore.recurrence}</span>
                     <span className={`num status-${due.status}`}>{due.label}</span>
-                    {chore.assigneeIds.length > 1 && <span>Rotation: {rotationNames}</span>}
+                    {choreAssigneeIds.length > 1 && <span>Rotation: {rotationNames}</span>}
                     {chore.lastCompletedAt && <span>Last: {formatShortDate(chore.lastCompletedAt)}</span>}
+                    <SupplyStatus routine={chore} />
                   </div>
                 </div>
                 <div className="list-row-actions">
@@ -264,6 +271,7 @@ export const ChoresView: React.FC = () => {
               </div>
             )}
           </div>
+          <SupplyFields prefix="ch" title={title} value={supply} onChange={setSupply} />
           <div className="field">
             <label htmlFor="ch-notes">Notes</label>
             <textarea
@@ -273,6 +281,19 @@ export const ChoresView: React.FC = () => {
               onChange={(e) => setNotes(e.target.value)}
             />
           </div>
+          {editing && (
+            <details>
+              <summary>Completion history ({completionsOf('chore', editing.id, completions).length})</summary>
+              <div className="list">
+                {completionsOf('chore', editing.id, completions).map((h) => (
+                  <div className="list-row" key={h.id} style={{ padding: '4px 0' }}>
+                    <span className="num">{formatShortDate(h.doneAt)}</span>
+                    <span className="muted">{(h.memberId && memberMap.get(h.memberId)?.name) || 'Unassigned'}</span>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
           <div className="modal-footer">
             {editing && (
               <button

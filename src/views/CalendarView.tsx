@@ -13,6 +13,7 @@ import {
   buildCalendarEntries,
   filterCalendarEntries,
   sourceLabel,
+  kindLabel,
   sourceOfEntry,
   type CalItemKind,
   type CalendarEntry,
@@ -31,6 +32,7 @@ export const CalendarView: React.FC = () => {
     bills,
     upkeepTasks,
     chores,
+    choreAssignees,
     inventoryItems,
     assets,
     saveRecord,
@@ -44,7 +46,9 @@ export const CalendarView: React.FC = () => {
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth());
   const [selectedDate, setSelectedDate] = useState(today);
-  const [mode, setMode] = useState<'month' | 'agenda'>('month');
+  const [mode, setMode] = useState<'month' | 'agenda'>(() =>
+    window.matchMedia('(min-width: 768px)').matches ? 'month' : 'agenda'
+  );
   const [showKinds, setShowKinds] = useState<Record<CalItemKind, boolean>>({
     event: true,
     bill: true,
@@ -70,8 +74,8 @@ export const CalendarView: React.FC = () => {
       : 'ALL';
 
   const unfilteredEntries = useMemo(
-    () => buildCalendarEntries({ members, calendarEvents, bills, upkeepTasks, chores, inventoryItems, assets }),
-    [members, calendarEvents, bills, upkeepTasks, chores, inventoryItems, assets]
+    () => buildCalendarEntries({ members, calendarEvents, bills, upkeepTasks, chores, choreAssignees, inventoryItems, assets }),
+    [members, calendarEvents, bills, upkeepTasks, chores, choreAssignees, inventoryItems, assets]
   );
   const allEntries = useMemo(
     () => filterCalendarEntries(unfilteredEntries, showKinds, activeMemberFilter),
@@ -181,8 +185,9 @@ export const CalendarView: React.FC = () => {
       <div className="list-row-main">
         <div className="list-row-title">{entry.title}</div>
         <div className="list-row-meta">
+          <span className="entry-kind">{kindLabel(entry.kind)}</span>
           {showDate && <span className="num">{formatCompactDate(entry.date)}</span>}
-          <span>{entry.subtitle}</span>
+          {entry.details.map((detail, i) => <span key={i}>{detail}</span>)}
           {entry.rawEvent?.notes && <span>{entry.rawEvent.notes}</span>}
         </div>
       </div>
@@ -313,13 +318,21 @@ export const CalendarView: React.FC = () => {
                   <span className={`cal-day-num num ${cell.date === today ? 'today' : ''}`}>
                     {dayNum}
                   </span>
-                  {items.slice(0, 3).map((item) => (
-                    <span key={item.id} className={`cal-entry kind-${item.kind}`}>
-                      {item.title}
-                    </span>
-                  ))}
+                  {items.slice(0, 3).map((item) => {
+                    const overdue = item.date < today && item.kind !== 'event' && item.kind !== 'warranty';
+                    return (
+                      <span key={item.id} className={'cal-entry' + (overdue ? ' overdue' : '')} title={item.title}>
+                        {item.title}
+                      </span>
+                    );
+                  })}
                   {items.length > 3 && (
-                    <span className="text-sm muted num">+{items.length - 3} more</span>
+                    <span className="cal-more text-sm muted num">+{items.length - 3} more</span>
+                  )}
+                  {items.length > 0 && (
+                    <span className="cal-dots" role="img" aria-label={items.length + (items.length === 1 ? ' entry' : ' entries')}>
+                      {items.slice(0, 3).map((item) => <span className="cal-dot" key={item.id} />)}
+                    </span>
                   )}
                 </button>
               );

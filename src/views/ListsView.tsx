@@ -1,15 +1,9 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useHomebase } from '../store/HomebaseContext';
-import { STORES, type GrocerySource } from '../types/models';
+import { STORES } from '../types/models';
 import { todayIso, addDays } from '../lib/dates';
 import { EmptyState } from '../components/EmptyState';
-
-const SOURCE_LABELS: Record<GrocerySource, string> = {
-  'low-stock': 'Low stock',
-  recurring: 'Recurring',
-  'low-stock-and-recurring': 'Low stock and recurring',
-  inventory: 'From inventory',
-};
+import { formatQty } from '../lib/format';
 
 export const ListsView: React.FC = () => {
   const {
@@ -44,7 +38,6 @@ export const ListsView: React.FC = () => {
   };
 
   const checkedCount = groceryItems.filter((g) => g.checked).length;
-  const openCount = groceryItems.length - checkedCount;
 
   const grouped = useMemo(() => {
     const filtered =
@@ -94,9 +87,6 @@ export const ListsView: React.FC = () => {
       <div className="page-header">
         <div>
           <h1 className="page-title">Lists</h1>
-          <p className="page-subtitle">
-            {openCount} open{checkedCount > 0 ? ` · ${checkedCount} checked` : ''}
-          </p>
         </div>
         <div className="page-actions">
           <select
@@ -189,10 +179,8 @@ export const ListsView: React.FC = () => {
                       <span className={`list-row-title ${item.checked ? 'checked' : ''}`}>
                         {item.name}
                       </span>
-                      {(item.quantity || item.notes || item.inventoryItemId) && (
+                      {(item.quantity || item.notes || item.restocked) && (
                         <span className="list-row-meta">
-                          {item.source && <span>{SOURCE_LABELS[item.source]}</span>}
-                          {!item.source && item.inventoryItemId && <span>From inventory</span>}
                           {item.quantity && <span className="num">{item.quantity}</span>}
                           {item.notes && <span>{item.notes}</span>}
                           {item.restocked && <span>Added to inventory</span>}
@@ -230,7 +218,7 @@ export const ListsView: React.FC = () => {
                   <div className="list-row-meta">
                     <span>{inv.preferredStore}</span>
                     <span className="num">
-                      {inv.quantity} {inv.unit || 'left'} (min {inv.reorderThreshold})
+                      {formatQty(inv.quantity, inv.unit)} left, reorder at {inv.reorderThreshold}
                     </span>
                   </div>
                 </div>

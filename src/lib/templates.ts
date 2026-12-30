@@ -7,6 +7,7 @@ export interface UpkeepTemplate {
   intervalValue: number;
   intervalUnit: IntervalUnit;
   notes: string;
+  suggestedSupply?: string;
 }
 
 export const UPKEEP_TEMPLATES: UpkeepTemplate[] = [
@@ -17,6 +18,7 @@ export const UPKEEP_TEMPLATES: UpkeepTemplate[] = [
     intervalValue: 3,
     intervalUnit: 'months',
     notes: 'Check MERV rating and filter dimensions before ordering.',
+    suggestedSupply: 'HVAC air filter',
   },
   {
     key: 'toothbrush-heads',
@@ -33,6 +35,7 @@ export const UPKEEP_TEMPLATES: UpkeepTemplate[] = [
     intervalValue: 6,
     intervalUnit: 'months',
     notes: 'Flush 2–3 gallons through the dispenser after installing.',
+    suggestedSupply: 'Refrigerator water filter',
   },
   {
     key: 'smoke-co-batteries',

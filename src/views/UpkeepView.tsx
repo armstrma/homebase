@@ -6,9 +6,11 @@ import { addInterval, formatRelativeDue, formatShortDate, todayIso } from '../li
 import { UPKEEP_TEMPLATES, type UpkeepTemplate } from '../lib/templates';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
+import { SupplyFields, SupplyStatus, fromSupplyDraft, toSupplyDraft } from '../components/SupplyFields';
+import { completionsOf } from '../lib/activity';
 
 export const UpkeepView: React.FC = () => {
-  const { upkeepTasks, assets, saveRecord, deleteRecord, completeUpkeepTask } = useHomebase();
+  const { upkeepTasks, assets, completions, saveRecord, deleteRecord, completeUpkeepTask } = useHomebase();
 
   const [modalOpen, setModalOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -25,6 +27,7 @@ export const UpkeepView: React.FC = () => {
   const [nextDueAt, setNextDueAt] = useState(todayIso());
   const [assetId, setAssetId] = useState('');
   const [notes, setNotes] = useState('');
+  const [supply, setSupply] = useState(toSupplyDraft());
 
   const sorted = useMemo(
     () => [...upkeepTasks].sort((a, b) => a.nextDueAt.localeCompare(b.nextDueAt)),
@@ -43,6 +46,7 @@ export const UpkeepView: React.FC = () => {
     setNextDueAt(addInterval(todayIso(), 3, 'months'));
     setAssetId('');
     setNotes('');
+    setSupply(toSupplyDraft());
     setModalOpen(true);
   };
 
@@ -55,6 +59,7 @@ export const UpkeepView: React.FC = () => {
     setNextDueAt(task.nextDueAt);
     setAssetId(task.assetId ?? '');
     setNotes(task.notes);
+    setSupply(toSupplyDraft(task));
     setModalOpen(true);
   };
 
@@ -71,7 +76,7 @@ export const UpkeepView: React.FC = () => {
       nextDueAt,
       assetId: assetId || null,
       notes: notes.trim(),
-      history: editing?.history ?? [],
+      ...fromSupplyDraft(supply),
     });
     setModalOpen(false);
   };
@@ -86,7 +91,8 @@ export const UpkeepView: React.FC = () => {
       nextDueAt: addInterval(todayIso(), tpl.intervalValue, tpl.intervalUnit),
       assetId: null,
       notes: tpl.notes,
-      history: [],
+      supplyInventoryItemId: null,
+      supplyQuantity: null,
     });
   };
 
@@ -133,9 +139,10 @@ export const UpkeepView: React.FC = () => {
             const due = formatRelativeDue(task.nextDueAt);
             const linkedAsset = assetName(task.assetId);
             const expanded = expandedId === task.id;
+            const history = completionsOf('upkeep', task.id, completions);
             return (
               <div className="list-row" key={task.id} style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start' }}>
+                <div className="split-row" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start' }}>
                   <div className="list-row-main">
                     <div className="list-row-title">{task.title}</div>
                     <div className="list-row-meta">
@@ -146,6 +153,7 @@ export const UpkeepView: React.FC = () => {
                       <span className={`num status-${due.status}`}>{due.label}</span>
                       <span>Last: {formatShortDate(task.lastDoneAt)}</span>
                       {linkedAsset && <span>Asset: {linkedAsset}</span>}
+                      <SupplyStatus routine={task} />
                     </div>
                   </div>
                   <div className="list-row-actions">
@@ -165,7 +173,7 @@ export const UpkeepView: React.FC = () => {
                       className="btn btn-sm"
                       onClick={() => setExpandedId(expanded ? null : task.id)}
                     >
-                      {expanded ? 'Hide' : `Log (${task.history.length})`}
+                      {expanded ? 'Hide' : `Log (${history.length})`}
                     </button>
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(task)}>
                       Edit
@@ -179,14 +187,14 @@ export const UpkeepView: React.FC = () => {
                     <div className="section-title" style={{ marginBottom: 6 }}>
                       Completion history
                     </div>
-                    {task.history.length === 0 ? (
+                    {history.length === 0 ? (
                       <p className="muted" style={{ margin: 0 }}>
                         Not logged yet.
                       </p>
                     ) : (
                       <div className="list">
-                        {task.history.map((h) => (
-                          <div className="list-row" key={h.id} style={{ padding: '6px 0' }}>
+                        {history.map((h) => (
+                          <div className="list-row" key={h.id} style={{ padding: '4px 0' }}>
                             <span className="num">{formatShortDate(h.doneAt)}</span>
                             <span className="muted">{h.note || 'Completed'}</span>
                           </div>
@@ -290,6 +298,7 @@ export const UpkeepView: React.FC = () => {
               ))}
             </select>
           </div>
+          <SupplyFields prefix="up" title={title} value={supply} onChange={setSupply} />
           <div className="field">
             <label htmlFor="up-notes">Notes</label>
             <textarea
@@ -381,6 +390,7 @@ export const UpkeepView: React.FC = () => {
                     <span className="num">
                       Every {tpl.intervalValue} {tpl.intervalValue === 1 ? tpl.intervalUnit.slice(0, -1) : tpl.intervalUnit}
                     </span>
+                    {tpl.suggestedSupply && <span>Suggested supply: {tpl.suggestedSupply}</span>}
                   </div>
                 </div>
                 <div className="list-row-actions">

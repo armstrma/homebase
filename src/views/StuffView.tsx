@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
+import { completionsOf } from '../lib/activity';
 import { useHomebase } from '../store/HomebaseContext';
+import { formatQty } from '../lib/format';
 import { useFocusedRecord } from '../lib/navigation';
 import {
   ASSET_CATEGORIES,
@@ -16,7 +18,7 @@ import {
   formatWholeCurrency,
   parseDollarsToCents,
   todayIso,
-} from '../lib/dates';
+ formatCadence } from '../lib/dates';
 import { computeDepreciation } from '../lib/depreciation';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/EmptyState';
@@ -26,6 +28,7 @@ export const StuffView: React.FC = () => {
     inventoryItems,
     assets,
     upkeepTasks,
+    completions,
     groceryItems,
     saveRecord,
     deleteRecord,
@@ -280,13 +283,13 @@ export const StuffView: React.FC = () => {
                       {item.location && <span>{item.location}</span>}
                       <span>{item.preferredStore}</span>
                       <span className={`num ${low ? 'status-overdue' : ''}`}>
-                        {item.quantity} {item.unit || 'on hand'} (reorder at {item.reorderThreshold})
+                        {formatQty(item.quantity, item.unit)} left, reorder at {item.reorderThreshold}
                       </span>
                       {item.cadenceDays && (
-                        <span className="num">
-                          Every {item.cadenceDays}d
-                          {item.nextRestockAt ? ` · Next ${formatCompactDate(item.nextRestockAt)}` : ''}
-                        </span>
+                        <>
+                          <span className="num">{formatCadence(item.cadenceDays)}</span>
+                          {item.nextRestockAt && <span className="num">Next {formatCompactDate(item.nextRestockAt)}</span>}
+                        </>
                       )}
                     </div>
                   </div>
@@ -419,7 +422,7 @@ export const StuffView: React.FC = () => {
                           {asset.location && <span>Location: {asset.location}</span>}
                           {asset.serialNumber && <span className="num">S/N: {asset.serialNumber}</span>}
                         </div>
-                        {asset.notes && <p style={{ margin: '0 0 10px' }}>{asset.notes}</p>}
+                        {asset.notes && <p style={{ margin: '0 0 8px' }}>{asset.notes}</p>}
 
                         <div className="section-title" style={{ marginBottom: 6 }}>
                           Straight-line depreciation schedule
@@ -456,9 +459,14 @@ export const StuffView: React.FC = () => {
                             </div>
                             <div className="list">
                               {linkedTasks.map((t) => (
-                                <div className="list-row" key={t.id} style={{ padding: '6px 0' }}>
+                                <div className="list-row" key={t.id} style={{ padding: '4px 0' }}>
                                   <span>{t.title}</span>
-                                  <span className="num muted">Next due {formatShortDate(t.nextDueAt)}</span>
+                                  <span className="list-row-meta">
+                                    <span className="num">Next due {formatShortDate(t.nextDueAt)}</span>
+                                    {completionsOf('upkeep', t.id, completions)[0] && (
+                                      <span className="num">Last done {formatShortDate(completionsOf('upkeep', t.id, completions)[0].doneAt)}</span>
+                                    )}
+                                  </span>
                                 </div>
                               ))}
                             </div>

@@ -82,10 +82,9 @@ export interface GroceryItem extends BaseRecord {
 
 export type IntervalUnit = 'days' | 'weeks' | 'months' | 'years';
 
-export interface UpkeepLogEntry {
-  id: string;
-  doneAt: string; // YYYY-MM-DD
-  note: string;
+export interface SupplyLink {
+  supplyInventoryItemId?: string | null;
+  supplyQuantity?: number | null;
 }
 
 export const UPKEEP_CATEGORIES = [
@@ -99,7 +98,7 @@ export const UPKEEP_CATEGORIES = [
   'General',
 ] as const;
 
-export interface UpkeepTask extends BaseRecord {
+export interface UpkeepTask extends BaseRecord, SupplyLink {
   title: string;
   category: string;
   intervalValue: number;
@@ -108,26 +107,17 @@ export interface UpkeepTask extends BaseRecord {
   nextDueAt: string; // YYYY-MM-DD
   assetId: string | null;
   notes: string;
-  history: UpkeepLogEntry[];
 }
 
 export type ChoreRecurrence = 'daily' | 'weekly' | 'biweekly' | 'monthly';
 
-export interface ChoreLogEntry {
-  id: string;
-  doneAt: string; // YYYY-MM-DD
-  memberId: string | null;
-}
-
-export interface Chore extends BaseRecord {
+export interface Chore extends BaseRecord, SupplyLink {
   title: string;
   recurrence: ChoreRecurrence;
   nextDueAt: string; // YYYY-MM-DD
-  assigneeIds: string[];
   currentAssigneeIndex: number;
   lastCompletedAt: string | null; // YYYY-MM-DD
   notes: string;
-  history: ChoreLogEntry[];
 }
 
 export type BillRecurrence = 'monthly' | 'quarterly' | 'annual' | 'one-time';
@@ -143,13 +133,6 @@ export const BILL_CATEGORIES = [
   'Other',
 ] as const;
 
-export interface BillPaymentEntry {
-  id: string;
-  paidAt: string; // YYYY-MM-DD
-  amountCents: number;
-  note: string;
-}
-
 export interface Bill extends BaseRecord {
   payee: string;
   amountCents: number;
@@ -159,7 +142,38 @@ export interface Bill extends BaseRecord {
   autopay: boolean;
   category: string;
   notes: string;
-  paymentHistory: BillPaymentEntry[];
+}
+
+export interface Completion extends BaseRecord {
+  sourceType: 'chore' | 'upkeep';
+  sourceId: string;
+  doneAt: string; // YYYY-MM-DD
+  memberId: string | null;
+  note: string;
+  previousNextDueAt: string | null;
+  previousLastDoneAt: string | null;
+  previousAssigneeIndex: number | null;
+  supplyInventoryItemId: string | null;
+  supplyDeducted: number;
+  /** Recording order within the source record; higher values are newer. */
+  sequence: number;
+}
+
+export interface BillPayment extends BaseRecord {
+  billId: string;
+  /** Null for payments migrated from v1, which did not record the due date. */
+  dueDate: string | null;
+  paidAt: string; // YYYY-MM-DD
+  amountCents: number;
+  note: string;
+  previousNextDueAt: string | null;
+  sequence: number;
+}
+
+export interface ChoreAssignee extends BaseRecord {
+  choreId: string;
+  memberId: string;
+  position: number;
 }
 
 export interface InventoryItem extends BaseRecord {
@@ -209,7 +223,10 @@ export type EntityName =
   | 'chores'
   | 'bills'
   | 'inventoryItems'
-  | 'assets';
+  | 'assets'
+  | 'completions'
+  | 'billPayments'
+  | 'choreAssignees';
 
 export interface EntityMap {
   members: Member;
@@ -220,10 +237,13 @@ export interface EntityMap {
   bills: Bill;
   inventoryItems: InventoryItem;
   assets: Asset;
+  completions: Completion;
+  billPayments: BillPayment;
+  choreAssignees: ChoreAssignee;
 }
 
 export interface HouseholdSnapshot {
-  version: 1;
+  version: 2;
   exportedAt: string;
   household: Household;
   members: Member[];
@@ -234,6 +254,9 @@ export interface HouseholdSnapshot {
   bills: Bill[];
   inventoryItems: InventoryItem[];
   assets: Asset[];
+  completions: Completion[];
+  billPayments: BillPayment[];
+  choreAssignees: ChoreAssignee[];
 }
 
 export type ThemeMode = 'system' | 'light' | 'dark';

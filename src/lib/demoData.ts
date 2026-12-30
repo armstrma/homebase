@@ -1,7 +1,23 @@
 import type { HouseholdSnapshot } from '../types/models';
 import { addDays, todayIso } from './dates';
+import { parseSnapshot } from '../store/migrations';
 
 export function buildDemoSnapshot(householdId: string): HouseholdSnapshot {
+  const snapshot = parseSnapshot(buildInitialDemoSnapshot(householdId));
+  for (const task of snapshot.upkeepTasks) {
+    const supply =
+      task.title === 'Sample: Replace HVAC air filter' ? '20x25x1 HVAC Filters' :
+      task.title === 'Sample: Replace toothbrush heads' ? 'Electric Toothbrush Heads' : null;
+    const item = snapshot.inventoryItems.find((i) => i.name === supply);
+    if (item) {
+      task.supplyInventoryItemId = item.id;
+      task.supplyQuantity = 1;
+    }
+  }
+  return snapshot;
+}
+
+function buildInitialDemoSnapshot(householdId: string): unknown {
   const now = new Date().toISOString();
   const today = todayIso();
 

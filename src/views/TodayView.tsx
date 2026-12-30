@@ -10,6 +10,8 @@ import {
   todayIso,
 } from '../lib/dates';
 import { EmptyState } from '../components/EmptyState';
+import { kindLabel } from '../lib/calendar';
+import { formatQty } from '../lib/format';
 
 interface TodayViewProps {
   onNavigate: (section: NavSection) => void;
@@ -18,7 +20,6 @@ interface TodayViewProps {
 export const TodayView: React.FC<TodayViewProps> = ({ onNavigate }) => {
   const homebase = useHomebase();
   const {
-    household,
     calendarEvents,
     groceryItems,
     upkeepTasks,
@@ -30,7 +31,6 @@ export const TodayView: React.FC<TodayViewProps> = ({ onNavigate }) => {
     completeChore,
     markBillPaid,
     addInventoryToGrocery,
-    loadDemoHousehold,
   } = homebase;
   const { openSource } = useNavigation();
 
@@ -71,7 +71,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onNavigate }) => {
     const item = inventoryItems.find((i) => i.id === id);
     if (!item) return null;
     return isOnList(id) ? (
-      <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('lists')}>
+      <button type="button" className="btn btn-sm" onClick={() => onNavigate('lists')}>
         View grocery list
       </button>
     ) : (
@@ -127,8 +127,9 @@ export const TodayView: React.FC<TodayViewProps> = ({ onNavigate }) => {
             {entry.title}
           </button>
           <div className="list-row-meta">
+            <span className="entry-kind">{kindLabel(entry.kind)}</span>
             <span className={'num status-' + due.status}>{due.label}</span>
-            <span>{entry.subtitle}</span>
+            {entry.details.map((detail, i) => <span key={i}>{detail}</span>)}
             {low && <span>Low stock</span>}
           </div>
         </div>
@@ -138,8 +139,8 @@ export const TodayView: React.FC<TodayViewProps> = ({ onNavigate }) => {
   };
 
   const formattedToday = new Date().toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'long',
+    weekday: 'short',
+    month: 'short',
     day: 'numeric',
   });
 
@@ -148,9 +149,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onNavigate }) => {
       <div className="page-header">
         <div>
           <h1 className="page-title">Today</h1>
-          <p className="page-subtitle">
-            {formattedToday} · {household?.name ?? 'My Household'}
-          </p>
+          <p className="page-subtitle">{formattedToday}</p>
         </div>
       </div>
 
@@ -159,8 +158,6 @@ export const TodayView: React.FC<TodayViewProps> = ({ onNavigate }) => {
           message="No household items added."
           actionLabel="Open upkeep library"
           onAction={() => onNavigate('upkeep')}
-          secondaryLabel="Load sample data"
-          onSecondary={() => void loadDemoHousehold()}
         />
       ) : (
         <>
@@ -203,7 +200,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onNavigate }) => {
                       <div className="list-row-meta">
                         <span>{item.preferredStore}</span>
                         <span className="num">
-                          {item.quantity} {item.unit || 'on hand'} (reorder at {item.reorderThreshold})
+                          {formatQty(item.quantity, item.unit)} left, reorder at {item.reorderThreshold}
                         </span>
                       </div>
                     </div>
@@ -216,7 +213,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onNavigate }) => {
 
           <section className="section">
             <div className="section-head">
-              <h2 className="section-title">Events in the next 7 days</h2>
+              <h2 className="section-title">Events</h2>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('calendar')}>
                 Open calendar
               </button>
@@ -237,7 +234,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onNavigate }) => {
                       </button>
                       <div className="list-row-meta">
                         <span className="num">{formatCompactDate(ev.date)}</span>
-                        <span>{ev.subtitle}</span>
+                        {ev.details.map((detail, i) => <span key={i}>{detail}</span>)}
                       </div>
                     </div>
                   </div>
