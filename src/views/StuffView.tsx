@@ -1,0 +1,745 @@
+import React, { useMemo, useState } from 'react';
+import { useHomebase } from '../store/HomebaseContext';
+import {
+  ASSET_CATEGORIES,
+  STORES,
+  type Asset,
+  type InventoryItem,
+} from '../types/models';
+import {
+  addDays,
+  diffDays,
+  formatCompactDate,
+  formatCurrency,
+  formatShortDate,
+  formatWholeCurrency,
+  parseDollarsToCents,
+  todayIso,
+} from '../lib/dates';
+import { computeDepreciation } from '../lib/depreciation';
+import { Modal } from '../components/Modal';
+import { EmptyState } from '../components/EmptyState';
+import { IconPlus } from '../components/Icons';
+
+export const StuffView: React.FC = () => {
+  const {
+    inventoryItems,
+    assets,
+    upkeepTasks,
+    groceryItems,
+    saveRecord,
+    deleteRecord,
+    addInventoryToGrocery,
+    markInventoryRestocked,
+  } = useHomebase();
+
+  const [tab, setTab] = useState<'inventory' | 'assets'>('inventory');
+  const [expandedAssetId, setExpandedAssetId] = useState<string | null>(null);
+
+  // Inventory form state
+  const [invModalOpen, setInvModalOpen] = useState(false);
+  const [editingInv, setEditingInv] = useState<InventoryItem | null>(null);
+  const [invName, setInvName] = useState('');
+  const [invLocation, setInvLocation] = useState('');
+  const [invQty, setInvQty] = useState(1);
+  const [invUnit, setInvUnit] = useState('');
+  const [invThreshold, setInvThreshold] = useState(1);
+  const [invStore, setInvStore] = useState<string>(STORES[0]);
+  const [invCadence, setInvCadence] = useState('');
+  const [invNotes, setInvNotes] = useState('');
+
+  // Asset form state
+  const [assetModalOpen, setAssetModalOpen] = useState(false);
+  const [editingAsset, setEditingAsset] = useState<Asset | null>(null);
+  const [assetName, setAssetName] = useState('');
+  const [assetCategory, setAssetCategory] = useState<string>(ASSET_CATEGORIES[0]);
+  const [assetPurchaseDate, setAssetPurchaseDate] = useState(todayIso());
+  const [assetCost, setAssetCost] = useState('');
+  const [assetLife, setAssetLife] = useState(5);
+  const [assetSalvage, setAssetSalvage] = useState('0');
+  const [assetWarranty, setAssetWarranty] = useState('');
+  const [assetSerial, setAssetSerial] = useState('');
+  const [assetLocation, setAssetLocation] = useState('');
+  const [assetNotes, setAssetNotes] = useState('');
+
+  const today = todayIso();
+
+  const sortedInventory = useMemo(
+    () =>
+      [...inventoryItems].sort((a, b) => {
+        const aLow = a.quantity <= a.reorderThreshold ? 0 : 1;
+        const bLow = b.quantity <= b.reorderThreshold ? 0 : 1;
+        if (aLow !== bLow) return aLow - bLow;
+        return a.name.localeCompare(b.name);
+      }),
+    [inventoryItems]
+  );
+
+  const assetLedger = useMemo(() => {
+    const rows = assets
+      .map((asset) => ({
+        asset,
+        dep: computeDepreciation(asset, today),
+        linkedTasks: upkeepTasks.filter((t) => t.assetId === asset.id),
+      }))
+      .sort((a, b) => b.dep.currentBookValueCents - a.dep.currentBookValueCents);
+
+    const totals = rows.reduce(
+      (acc, r) => ({
+        costCents: acc.costCents + r.asset.costCents,
+        bookValueCents: acc.bookValueCents + r.dep.currentBookValueCents,
+        accumulatedCents: acc.accumulatedCents + r.dep.accumulatedDepreciationCents,
+        annualCents: acc.annualCents + (r.dep.fullyDepreciated ? 0 : r.dep.annualDepreciationCents),
+      }),
+      { costCents: 0, bookValueCents: 0, accumulatedCents: 0, annualCents: 0 }
+    );
+
+    return { rows, totals };
+  }, [assets, upkeepTasks, today]);
+
+  const isOnGroceryList = (inv: InventoryItem) =>
+    groceryItems.some(
+      (g) => !g.checked && (g.inventoryItemId === inv.id || g.name.toLowerCase() === inv.name.toLowerCase())
+    );
+
+  const openNewInv = () => {
+    setEditingInv(null);
+    setInvName('');
+    setInvLocation('');
+    setInvQty(1);
+    setInvUnit('');
+    setInvThreshold(1);
+    setInvStore(STORES[0]);
+    setInvCadence('');
+    setInvNotes('');
+    setInvModalOpen(true);
+  };
+
+  const openEditInv = (item: InventoryItem) => {
+    setEditingInv(item);
+    setInvName(item.name);
+    setInvLocation(item.location);
+    setInvQty(item.quantity);
+    setInvUnit(item.unit);
+    setInvThreshold(item.reorderThreshold);
+    setInvStore(item.preferredStore);
+    setInvCadence(item.cadenceDays ? String(item.cadenceDays) : '');
+    setInvNotes(item.notes);
+    setInvModalOpen(true);
+  };
+
+  const handleSaveInv = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!invName.trim()) return;
+    const cadence = invCadence.trim() ? Math.max(1, Number(invCadence)) : null;
+    const lastPurchased = editingInv?.lastPurchasedAt ?? today;
+    const nextRestock = cadence ? addDays(lastPurchased, cadence) : null;
+    await saveRecord('inventoryItems', {
+      id: editingInv?.id,
+      name: invName.trim(),
+      location: invLocation.trim(),
+      quantity: Math.max(0, Number(invQty) || 0),
+      unit: invUnit.trim(),
+      reorderThreshold: Math.max(0, Number(invThreshold) || 0),
+      preferredStore: invStore,
+      cadenceDays: cadence,
+      lastPurchasedAt: editingInv?.lastPurchasedAt ?? null,
+      nextRestockAt: nextRestock,
+      notes: invNotes.trim(),
+    });
+    setInvModalOpen(false);
+  };
+
+  const adjustQty = async (item: InventoryItem, delta: number) => {
+    await saveRecord('inventoryItems', {
+      ...item,
+      quantity: Math.max(0, item.quantity + delta),
+    });
+  };
+
+  const openNewAsset = () => {
+    setEditingAsset(null);
+    setAssetName('');
+    setAssetCategory(ASSET_CATEGORIES[0]);
+    setAssetPurchaseDate(today);
+    setAssetCost('');
+    setAssetLife(10);
+    setAssetSalvage('0');
+    setAssetWarranty('');
+    setAssetSerial('');
+    setAssetLocation('');
+    setAssetNotes('');
+    setAssetModalOpen(true);
+  };
+
+  const openEditAsset = (asset: Asset) => {
+    setEditingAsset(asset);
+    setAssetName(asset.name);
+    setAssetCategory(asset.category);
+    setAssetPurchaseDate(asset.purchaseDate);
+    setAssetCost((asset.costCents / 100).toFixed(2));
+    setAssetLife(asset.usefulLifeYears);
+    setAssetSalvage((asset.salvageValueCents / 100).toFixed(2));
+    setAssetWarranty(asset.warrantyExpiresAt ?? '');
+    setAssetSerial(asset.serialNumber);
+    setAssetLocation(asset.location);
+    setAssetNotes(asset.notes);
+    setAssetModalOpen(true);
+  };
+
+  const handleSaveAsset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!assetName.trim()) return;
+    const saved = await saveRecord('assets', {
+      id: editingAsset?.id,
+      name: assetName.trim(),
+      category: assetCategory,
+      purchaseDate: assetPurchaseDate,
+      costCents: parseDollarsToCents(assetCost),
+      usefulLifeYears: Math.max(1, Number(assetLife) || 1),
+      salvageValueCents: parseDollarsToCents(assetSalvage),
+      warrantyExpiresAt: assetWarranty || null,
+      serialNumber: assetSerial.trim(),
+      location: assetLocation.trim(),
+      notes: assetNotes.trim(),
+    });
+    setExpandedAssetId(saved.id);
+    setAssetModalOpen(false);
+  };
+
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Stuff</h1>
+          <p className="page-subtitle">Household inventory with restock cadence, and capitalized assets with depreciation</p>
+        </div>
+        <div className="page-actions">
+          <div className="tabs" role="tablist" aria-label="Stuff sections">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'inventory'}
+              className={`tab-btn ${tab === 'inventory' ? 'active' : ''}`}
+              onClick={() => setTab('inventory')}
+            >
+              Inventory ({inventoryItems.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'assets'}
+              className={`tab-btn ${tab === 'assets' ? 'active' : ''}`}
+              onClick={() => setTab('assets')}
+            >
+              Assets ({assets.length})
+            </button>
+          </div>
+          {tab === 'inventory' ? (
+            <button type="button" className="btn btn-primary" onClick={openNewInv}>
+              <IconPlus /> Item
+            </button>
+          ) : (
+            <button type="button" className="btn btn-primary" onClick={openNewAsset}>
+              <IconPlus /> Asset
+            </button>
+          )}
+        </div>
+      </div>
+
+      {tab === 'inventory' ? (
+        sortedInventory.length === 0 ? (
+          <EmptyState
+            message="No inventory items tracked yet. Add household staples like filters, brush heads, or pantry items with reorder thresholds."
+            actionLabel="Add inventory item"
+            onAction={openNewInv}
+          />
+        ) : (
+          <div className="list">
+            {sortedInventory.map((item) => {
+              const low = item.quantity <= item.reorderThreshold;
+              const onList = isOnGroceryList(item);
+              return (
+                <div className="list-row" key={item.id}>
+                  <div className="list-row-main">
+                    <div className="list-row-title">{item.name}</div>
+                    <div className="list-row-meta">
+                      {item.location && <span>{item.location}</span>}
+                      <span>{item.preferredStore}</span>
+                      <span className={`num ${low ? 'status-overdue' : ''}`}>
+                        {item.quantity} {item.unit || 'on hand'} (reorder at {item.reorderThreshold})
+                      </span>
+                      {item.cadenceDays && (
+                        <span className="num">
+                          Every {item.cadenceDays}d
+                          {item.nextRestockAt ? ` · Next ${formatCompactDate(item.nextRestockAt)}` : ''}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="list-row-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void adjustQty(item, -1)}
+                      aria-label={`Decrease ${item.name}`}
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void markInventoryRestocked(item, item.quantity + 1)}
+                      aria-label={`Increase ${item.name}`}
+                    >
+                      +
+                    </button>
+                    {onList ? (
+                      <span className="text-sm status-ok">On list</span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => void addInventoryToGrocery(item)}
+                      >
+                        To grocery list
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEditInv(item)}>
+                      Edit
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : (
+        <>
+          {assetLedger.rows.length > 0 && (
+            <div className="summary-strip">
+              <div className="summary-cell">
+                <span className="summary-label">Original cost</span>
+                <span className="summary-value num">{formatWholeCurrency(assetLedger.totals.costCents)}</span>
+              </div>
+              <div className="summary-cell">
+                <span className="summary-label">Current book value</span>
+                <span className="summary-value num">{formatWholeCurrency(assetLedger.totals.bookValueCents)}</span>
+              </div>
+              <div className="summary-cell">
+                <span className="summary-label">Accumulated depr.</span>
+                <span className="summary-value num">{formatWholeCurrency(assetLedger.totals.accumulatedCents)}</span>
+              </div>
+              <div className="summary-cell">
+                <span className="summary-label">Annual depr.</span>
+                <span className="summary-value num">{formatWholeCurrency(assetLedger.totals.annualCents)}/yr</span>
+              </div>
+            </div>
+          )}
+
+          {assetLedger.rows.length === 0 ? (
+            <EmptyState
+              message="No capitalized assets logged yet. Record major purchases (HVAC, appliances, vehicles, electronics) to track straight-line depreciation and warranties."
+              actionLabel="Add asset"
+              onAction={openNewAsset}
+            />
+          ) : (
+            <div className="list">
+              {assetLedger.rows.map(({ asset, dep, linkedTasks }) => {
+                const expanded = expandedAssetId === asset.id;
+                const warrantyDays = asset.warrantyExpiresAt ? diffDays(today, asset.warrantyExpiresAt) : null;
+                return (
+                  <div
+                    className="list-row"
+                    key={asset.id}
+                    style={{ flexDirection: 'column', alignItems: 'stretch' }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start' }}>
+                      <div className="list-row-main">
+                        <div className="list-row-title">{asset.name}</div>
+                        <div className="list-row-meta">
+                          <span>{asset.category}</span>
+                          <span className="num">Bought {formatShortDate(asset.purchaseDate)}</span>
+                          <span className="num">Cost {formatCurrency(asset.costCents)}</span>
+                          <span className="num" style={{ color: 'var(--text)', fontWeight: 500 }}>
+                            Book value {formatCurrency(dep.currentBookValueCents)}
+                          </span>
+                          <span className="num">{formatCurrency(dep.annualDepreciationCents)}/yr ({dep.percentDepreciated}% depr.)</span>
+                          {asset.warrantyExpiresAt && (
+                            <span
+                              className={`num ${
+                                warrantyDays !== null && warrantyDays < 0
+                                  ? 'muted'
+                                  : warrantyDays !== null && warrantyDays <= 60
+                                  ? 'status-soon'
+                                  : ''
+                              }`}
+                            >
+                              Warranty {warrantyDays !== null && warrantyDays < 0 ? 'expired' : 'thru'}{' '}
+                              {formatShortDate(asset.warrantyExpiresAt)}
+                            </span>
+                          )}
+                          {linkedTasks.length > 0 && <span>{linkedTasks.length} linked upkeep</span>}
+                        </div>
+                      </div>
+                      <div className="list-row-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => setExpandedAssetId(expanded ? null : asset.id)}
+                        >
+                          {expanded ? 'Hide schedule' : 'Schedule'}
+                        </button>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEditAsset(asset)}>
+                          Edit
+                        </button>
+                      </div>
+                    </div>
+
+                    {expanded && (
+                      <div className="detail-box">
+                        <div className="list-row-meta" style={{ marginBottom: 10 }}>
+                          <span className="num">Useful life: {asset.usefulLifeYears} yrs</span>
+                          <span className="num">Salvage: {formatCurrency(asset.salvageValueCents)}</span>
+                          <span className="num">Monthly: {formatCurrency(dep.monthlyDepreciationCents)}/mo</span>
+                          {asset.location && <span>Location: {asset.location}</span>}
+                          {asset.serialNumber && <span className="num">S/N: {asset.serialNumber}</span>}
+                        </div>
+                        {asset.notes && <p style={{ margin: '0 0 10px' }}>{asset.notes}</p>}
+
+                        <div className="section-title" style={{ marginBottom: 6 }}>
+                          Straight-line depreciation schedule
+                        </div>
+                        <div className="table-wrap">
+                          <table className="data-table">
+                            <thead>
+                              <tr>
+                                <th>Year</th>
+                                <th>Cal. Year</th>
+                                <th className="align-right">Annual Expense</th>
+                                <th className="align-right">Accumulated</th>
+                                <th className="align-right">Ending Book Value</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {dep.schedule.map((row) => (
+                                <tr key={row.yearNumber}>
+                                  <td className="num">Yr {row.yearNumber}</td>
+                                  <td className="num">{row.calendarYear}</td>
+                                  <td className="num align-right">{formatCurrency(row.annualExpenseCents)}</td>
+                                  <td className="num align-right">{formatCurrency(row.accumulatedCents)}</td>
+                                  <td className="num align-right">{formatCurrency(row.endingBookValueCents)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        {linkedTasks.length > 0 && (
+                          <div style={{ marginTop: 12 }}>
+                            <div className="section-title" style={{ marginBottom: 4 }}>
+                              Linked upkeep tasks
+                            </div>
+                            <div className="list">
+                              {linkedTasks.map((t) => (
+                                <div className="list-row" key={t.id} style={{ padding: '6px 0' }}>
+                                  <span>{t.title}</span>
+                                  <span className="num muted">Next due {formatShortDate(t.nextDueAt)}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Inventory Modal */}
+      <Modal
+        open={invModalOpen}
+        title={editingInv ? 'Edit inventory item' : 'Add inventory item'}
+        onClose={() => setInvModalOpen(false)}
+      >
+        <form onSubmit={(e) => void handleSaveInv(e)} className="form-grid">
+          <div className="field">
+            <label htmlFor="inv-name">Item name</label>
+            <input
+              id="inv-name"
+              className="input"
+              required
+              value={invName}
+              onChange={(e) => setInvName(e.target.value)}
+              placeholder="e.g. 20x25x1 HVAC Filters"
+            />
+          </div>
+          <div className="form-grid form-grid-2">
+            <div className="field">
+              <label htmlFor="inv-loc">Location</label>
+              <input
+                id="inv-loc"
+                className="input"
+                value={invLocation}
+                onChange={(e) => setInvLocation(e.target.value)}
+                placeholder="e.g. Garage shelf, Pantry"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="inv-store">Preferred store</label>
+              <select
+                id="inv-store"
+                className="select"
+                value={invStore}
+                onChange={(e) => setInvStore(e.target.value)}
+              >
+                {STORES.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="form-grid form-grid-2">
+            <div className="field">
+              <label htmlFor="inv-qty">Quantity on hand</label>
+              <input
+                id="inv-qty"
+                type="number"
+                min={0}
+                className="input num"
+                required
+                value={invQty}
+                onChange={(e) => setInvQty(Number(e.target.value))}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="inv-unit">Unit (optional)</label>
+              <input
+                id="inv-unit"
+                className="input"
+                value={invUnit}
+                onChange={(e) => setInvUnit(e.target.value)}
+                placeholder="e.g. boxes, filters, bags"
+              />
+            </div>
+          </div>
+          <div className="form-grid form-grid-2">
+            <div className="field">
+              <label htmlFor="inv-thresh">Reorder threshold</label>
+              <input
+                id="inv-thresh"
+                type="number"
+                min={0}
+                className="input num"
+                required
+                value={invThreshold}
+                onChange={(e) => setInvThreshold(Number(e.target.value))}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="inv-cadence">Recurring purchase cadence (days, optional)</label>
+              <input
+                id="inv-cadence"
+                type="number"
+                min={1}
+                className="input num"
+                value={invCadence}
+                onChange={(e) => setInvCadence(e.target.value)}
+                placeholder="e.g. 90"
+              />
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="inv-notes">Notes</label>
+            <textarea
+              id="inv-notes"
+              className="textarea"
+              value={invNotes}
+              onChange={(e) => setInvNotes(e.target.value)}
+            />
+          </div>
+          <div className="modal-footer">
+            {editingInv && (
+              <button
+                type="button"
+                className="btn btn-danger"
+                style={{ marginRight: 'auto' }}
+                onClick={async () => {
+                  await deleteRecord('inventoryItems', editingInv.id);
+                  setInvModalOpen(false);
+                }}
+              >
+                Delete
+              </button>
+            )}
+            <button type="button" className="btn" onClick={() => setInvModalOpen(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary">
+              Save
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Asset Modal */}
+      <Modal
+        open={assetModalOpen}
+        title={editingAsset ? 'Edit capitalized asset' : 'Add capitalized asset'}
+        onClose={() => setAssetModalOpen(false)}
+      >
+        <form onSubmit={(e) => void handleSaveAsset(e)} className="form-grid">
+          <div className="field">
+            <label htmlFor="as-name">Asset name</label>
+            <input
+              id="as-name"
+              className="input"
+              required
+              value={assetName}
+              onChange={(e) => setAssetName(e.target.value)}
+              placeholder="e.g. Bosch 800 Series Dishwasher"
+            />
+          </div>
+          <div className="form-grid form-grid-2">
+            <div className="field">
+              <label htmlFor="as-cat">Category</label>
+              <select
+                id="as-cat"
+                className="select"
+                value={assetCategory}
+                onChange={(e) => setAssetCategory(e.target.value)}
+              >
+                {ASSET_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="as-date">Purchase date</label>
+              <input
+                id="as-date"
+                type="date"
+                className="input"
+                required
+                value={assetPurchaseDate}
+                onChange={(e) => setAssetPurchaseDate(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="form-grid form-grid-2">
+            <div className="field">
+              <label htmlFor="as-cost">Purchase cost (USD)</label>
+              <input
+                id="as-cost"
+                type="number"
+                step="0.01"
+                min="0"
+                className="input num"
+                required
+                value={assetCost}
+                onChange={(e) => setAssetCost(e.target.value)}
+                placeholder="1500.00"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="as-salvage">Salvage value (USD)</label>
+              <input
+                id="as-salvage"
+                type="number"
+                step="0.01"
+                min="0"
+                className="input num"
+                value={assetSalvage}
+                onChange={(e) => setAssetSalvage(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="form-grid form-grid-2">
+            <div className="field">
+              <label htmlFor="as-life">Useful life (years)</label>
+              <input
+                id="as-life"
+                type="number"
+                min={1}
+                max={50}
+                className="input num"
+                required
+                value={assetLife}
+                onChange={(e) => setAssetLife(Number(e.target.value))}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="as-warranty">Warranty expires (optional)</label>
+              <input
+                id="as-warranty"
+                type="date"
+                className="input"
+                value={assetWarranty}
+                onChange={(e) => setAssetWarranty(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="form-grid form-grid-2">
+            <div className="field">
+              <label htmlFor="as-loc">Location</label>
+              <input
+                id="as-loc"
+                className="input"
+                value={assetLocation}
+                onChange={(e) => setAssetLocation(e.target.value)}
+                placeholder="e.g. Kitchen, Garage"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="as-serial">Serial / VIN (optional)</label>
+              <input
+                id="as-serial"
+                className="input num"
+                value={assetSerial}
+                onChange={(e) => setAssetSerial(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="as-notes">Notes</label>
+            <textarea
+              id="as-notes"
+              className="textarea"
+              value={assetNotes}
+              onChange={(e) => setAssetNotes(e.target.value)}
+            />
+          </div>
+          <div className="modal-footer">
+            {editingAsset && (
+              <button
+                type="button"
+                className="btn btn-danger"
+                style={{ marginRight: 'auto' }}
+                onClick={async () => {
+                  await deleteRecord('assets', editingAsset.id);
+                  setAssetModalOpen(false);
+                }}
+              >
+                Delete
+              </button>
+            )}
+            <button type="button" className="btn" onClick={() => setAssetModalOpen(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary">
+              Save
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+};
